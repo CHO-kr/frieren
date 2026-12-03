@@ -9,13 +9,14 @@
 //   the pane header ({ pane, terminal } from the app): one slim row: the pane's character and name, what it is doing,
 //       folder, the agent's account and model with its usage, status, and on hover split / zoom / close.
 //       Click: focus the pane.
-//   { "tab": "active", "pane": { "header": { "content": { "mod": "pixel-pane" }, "height": 30 } } }
+//   { "tab": "active", "pane": { "header": { "content": { "mod": "pixel-pane" }, "height": 28 } } }
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { panes, agents, props, run, theme, home, appHome, terminals, shared, exec, checking, focused, spaces, layout, openOverlay } from "herdr";
 import { battleLine, partyFor, isAgentPane, launched, modelName, ART, alpha, mix, ACTING } from "./lib.js";
 import { STAGE } from "./stage.js";
 import { plan, glyphs, isNight, hash, MAX_PARTY, STEP, SLOT_MS } from "./plan.js";
+import { agentIconFor } from "./agent-icons.js";
 
 const ICON = (n) => `mods/pixel-chrome/icons/${n}.svg`;
 const Z = ART.scale;
@@ -192,6 +193,7 @@ export default class PixelPane extends View {
     // a question waiting for the person, or a fresh real outcome, says so instead of the usual line
     const line = asks ? { ...base, text: `${ch.name} asks you:`, detail: d.question.text } : news ? { ...base, text: news[0], detail: null } : base;
     const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+    const agentIcon = agentIconFor(p);
     const focusedHere = p.focused;
     const chip = this.account(t, p);
     const lineColor = asks ? ASK : news ? news[1] : st === "blocked" ? t.blocked : st === "done" ? t.done : st === "working" ? mix(t.working, "#ffffff", 0.45) : t.muted;
@@ -200,7 +202,7 @@ export default class PixelPane extends View {
       .size_full()
       .pl(6)
       .pr(4)
-      .gap(8)
+      .gap(6)
       .items_center()
       .bg(focusedHere ? alpha(t.surface, "f2") : alpha(t.chrome, "f0"))
       .border_b(2)
@@ -211,6 +213,7 @@ export default class PixelPane extends View {
       .when(focusedHere, (el) => el.child(svg(ICON("cursor")).size(10).flex_none().text_color(t.accent)))
       .child(div().flex_none().size(8).bg(ch.color).border(1).border_color(alpha(t.background, "")))
       .child(div().flex_none().text_color(ch.color).child(ch.name))
+      .when(Boolean(agentIcon), (el) => el.child(agentIcon.tint ? svg(agentIcon.path).size(14).flex_none().text_color(t.muted) : image(agentIcon.path).size(16).flex_none()))
       .child(div().flex_none().truncate().max_w(200).text_color(t.foreground).child(name))
       .child(div().flex_1().min_w(0).truncate().font_family("Galmuri9").text_size(10).text_color(lineColor)
         .tooltip(line.detail ? `${line.text}\n${line.detail}` : line.text)

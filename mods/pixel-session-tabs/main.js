@@ -24,13 +24,14 @@ import { h_flex } from "gpui-base";
 import { agents, spaces, layout, theme, run, shared, props } from "herdr";
 
 const ICON = (n) => `mods/pixel-chrome/icons/${n}.svg`;
+const AGENT_ICON = (n) => `mods/pixel-chrome/icons/agents/${n}.svg`;
 const alpha = (c, a) => `${String(c ?? "#000000").slice(0, 7)}${a}`;
 
 // The panels this strip knows, by the mod a stack child shows.
 const PANELS = {
   "herdr-sessions": { kind: "herdr", label: "Herdr", about: "Claude and Codex sessions started in Herdr tabs", svg: ICON("monitor") },
-  "claude-sessions": { kind: "claude", label: "Claude", about: "Claude desktop app sessions", image: "icons/claude.svg" },
-  "codex-sessions": { kind: "codex", label: "Codex", about: "Codex app threads", image: "icons/codex.svg" },
+  "claude-sessions": { kind: "claude", label: "Claude", about: "Claude desktop app sessions", image: AGENT_ICON("claude") },
+  "codex-sessions": { kind: "codex", label: "Codex", about: "Codex app threads", image: AGENT_ICON("codex") },
 };
 
 // How long a session-search pick is still worth handing on.
@@ -136,7 +137,7 @@ export default class PixelSessionTabs extends View {
             .cursor_pointer().hover((el) => el.bg(t.hover))
             .tooltip(tipOf(tab, c, on))
             .on_click(() => select(tab))
-            .child(icon(tab, 11))
+            .child(icon(tab, 12))
             .when(Boolean(pip), (el) => el.child(div().absolute().top(1).right(0).size(4).bg(pip)));
         }));
     }
@@ -155,7 +156,7 @@ export default class PixelSessionTabs extends View {
     // cursor, then the hidden tabs' labels, then the shown one's. Icons and numbers stay.
     const digits = (n) => 6 * String(n).length;
     const badgeWidth = (c) => (c.blocked.length ? 13 + digits(c.blocked.length) : 0) + (c.working.length ? 15 + digits(c.working.length) : 0) + (c.done.length ? 15 + digits(c.done.length) : 0);
-    const tabWidth = (x, label, cursor) => 25 + (x.on && cursor ? 13 : 0) + (label ? 5 + 8 * x.tab.label.length : 0) + badgeWidth(x.c);
+    const tabWidth = (x, label, cursor) => 26 + (x.on && cursor ? 13 : 0) + (label ? 5 + 8 * x.tab.label.length : 0) + badgeWidth(x.c);
     const room = (this.width ?? Infinity) - 12 - 4 * (items.length - 1);
     const fits = (label, cursor) => items.reduce((n, x) => n + tabWidth(x, label(x), cursor), 0) <= room;
     const all = () => true, shownOnly = (x) => x.on, none = () => false;
@@ -193,7 +194,7 @@ export default class PixelSessionTabs extends View {
           .tooltip(tipOf(tab, c, on))
           .on_click(() => select(tab))
           .when(on && cursor, (el) => el.child(svg(ICON("cursor")).size(8).flex_none().text_color(t.accent)))
-          .child(icon(tab, 11))
+          .child(icon(tab, 12))
           .when(labelled(x), (el) => el.child(div().flex_none().child(tab.label)))
           .children(badges(c));
       }));
