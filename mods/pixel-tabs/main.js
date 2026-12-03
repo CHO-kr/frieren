@@ -182,7 +182,7 @@ export default class PixelTabs extends View {
           .child(div().flex_none().child(String(c.index)))
           .child(div().min_w(0).truncate().text_color(mix(text, t.background, 0.3)).child(`· ${derived.text}${c.zoomed ? " Z" : ""}`))
         : div().max_w(180).truncate().child(c.zoomed ? `${name} Z` : name);
-      return h_flex().id(`tab-${c.id}`).h(44).pl(2).pr(9).gap(7).items_center().flex_none()
+      return h_flex().id(`tab-${c.id}`).h(40).pl(2).pr(9).gap(7).items_center().flex_none()
         .border(2).border_color(c.active ? t.accent : alpha(t.border, "70")).bg(c.active ? alpha(t.accent, "1c") : alpha(t.background, "6b")).text_color(text)
         .hover((s) => s.bg(t.hover))
         .on_size_change((size, cx) => { if (Math.abs((this.tabW[c.id] ?? -9) - size.width) > 0.5) { this.tabW[c.id] = size.width; cx.notify(); } })
@@ -196,8 +196,8 @@ export default class PixelTabs extends View {
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         // the project's color bar, close beside the face
         .when(Boolean(mark) || Boolean(ch), (el) => el.child(h_flex().flex_none().gap(3).items_center()
-          .when(Boolean(mark), (g) => g.child(div().w(4).h(30).flex_none().bg(mark).border_t(1).border_color("#ffffff59")))
-          .when(Boolean(ch), (g) => g.child(div().size(36).flex_none().child(image(facePath(ch)).size(36).when(!c.active, (img) => img.opacity(0.8)))))))
+          .when(Boolean(mark), (g) => g.child(div().w(4).h(28).flex_none().bg(mark).border_t(1).border_color("#ffffff59")))
+          .when(Boolean(ch), (g) => g.child(div().size(32).flex_none().child(image(facePath(ch)).size(32).when(!c.active, (img) => img.opacity(0.8)))))))
         .when(!ch && Boolean(program?.icon), (el) => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .when(c.active, (el) => el.child(svg(ICON("cursor")).size(10).flex_none().text_color(t.accent)))
         .child(label)
@@ -252,7 +252,7 @@ export default class PixelTabs extends View {
         const l = look(c);
         return { id: c.id, name: c.zoomed ? `${l.name} Z` : l.name, tip: l.tip, face: l.ch ? facePath(l.ch) : null, mark: l.mark, status: c.status };
       }) } },
-    });    const more = () => h_flex().id("tab-more").h(44).w(MORE_W).flex_none().gap(4).items_center().justify_center()
+    });    const more = () => h_flex().id("tab-more").h(40).w(MORE_W).flex_none().gap(4).items_center().justify_center()
       .border(2).border_color(loudest === "blocked" ? t.blocked : alpha(t.border, "70")).bg(alpha(t.background, "6b")).text_color(t.muted)
       .hover((s) => s.bg(t.hover).text_color(t.accent))
       .tooltip(`${left.length} more ${left.length === 1 ? "tab" : "tabs"}: click to pick one`)

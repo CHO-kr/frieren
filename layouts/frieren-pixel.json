@@ -49,7 +49,7 @@
             {
               "id": "sessions",
               "type": "stack",
-              "header": { "content": { "mod": "pixel-session-tabs" }, "height": 30 },
+              "header": { "content": { "mod": "pixel-session-tabs" }, "height": 28 },
               "active": "sessions-herdr",
               "size": { "weight": 2.7 },
               "min": 200,
@@ -59,19 +59,19 @@
                 {
                   "id": "sessions-herdr",
                   "type": "block",
-                  "content": { "mod": "herdr-sessions" },
+                  "content": { "mod": "herdr-sessions", "props": { "pixel": true } },
                   "background": { "gradient": ["#1c2a74f0", "#0c123ff0"], "angle": 180 }
                 },
                 {
                   "id": "sessions-claude",
                   "type": "block",
-                  "content": { "mod": "claude-sessions" },
+                  "content": { "mod": "claude-sessions", "props": { "pixel": true } },
                   "background": { "gradient": ["#1c2a74f0", "#0c123ff0"], "angle": 180 }
                 },
                 {
                   "id": "sessions-codex",
                   "type": "block",
-                  "content": { "mod": "codex-sessions" },
+                  "content": { "mod": "codex-sessions", "props": { "pixel": true } },
                   "background": { "gradient": ["#1c2a74f0", "#0c123ff0"], "angle": 180 }
                 }
               ]
@@ -97,7 +97,7 @@
         {
           "id": "topbar",
           "type": "row",
-          "size": { "px": 56 },
+          "size": { "px": 52 },
           "gap": 8,
           "resizable": false,
           "children": [
@@ -111,23 +111,32 @@
               "background": { "gradient": ["#22307cf2", "#0e1546f2"], "angle": 180 }
             },
             {
-              "id": "tabs",
-              "type": "block",
-              "content": { "mod": "pixel-tabs" },
+              "id": "tabs-wrap",
+              "type": "row",
               "size": { "weight": 1.3 },
-              "window_drag": true,
-              "border": { "width": 2, "color": "#efe6c8" },
-              "background": { "gradient": ["#22307cf2", "#0e1546f2"], "angle": 180 }
-            },
-            { "id": "smart-paste", "type": "block", "content": { "mod": "smart-paste" }, "size": { "px": 0 } },
-            { "id": "chronicle", "type": "block", "content": { "mod": "pixel-chronicle" }, "size": { "px": 0 } }
+              "gap": 0,
+              "resizable": false,
+              "children": [
+                {
+                  "id": "tabs",
+                  "type": "block",
+                  "content": { "mod": "pixel-tabs" },
+                  "size": { "weight": 1 },
+                  "window_drag": true,
+                  "border": { "width": 2, "color": "#efe6c8" },
+                  "background": { "gradient": ["#22307cf2", "#0e1546f2"], "angle": 180 }
+                },
+                { "id": "smart-paste", "type": "block", "content": { "mod": "smart-paste" }, "size": { "px": 0 } },
+                { "id": "chronicle", "type": "block", "content": { "mod": "pixel-chronicle" }, "size": { "px": 0 } }
+              ]
+            }
           ]
         },
         {
           "id": "stage",
           "type": "block",
           "content": { "mod": "pixel-pane", "props": { "stage": true } },
-          "size": { "px": 80 },
+          "size": { "px": 76 },
           "border": { "width": 2, "color": "#efe6c8" },
           "background": { "gradient": ["#22307cf2", "#0e1546f2"], "angle": 180 }
         },
@@ -142,7 +151,7 @@
               "content": {
                 "tab": "active",
                 "pane": {
-                  "header": { "content": { "mod": "pixel-pane" }, "reveal": "always", "height": 30, "position": "top" },
+                  "header": { "content": { "mod": "pixel-pane" }, "reveal": "always", "height": 28, "position": "top" },
                   "border": { "width": 2, "color": "#efe6c8a8" },
                   "focus": { "width": 2, "color": "#ffd36a" },
                   "radius": 0,

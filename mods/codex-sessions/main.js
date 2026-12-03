@@ -3,9 +3,11 @@
 // itself and, for a thread another app holds, offers retry or fork on its own screen.
 // A right click offers the other Codex accounts and Claude.
 
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, terminals, agents, spaces, run, theme, notify, appHome, layout, openOverlay, shared, setShared, nextCommand } from "herdr";
+import { exec, terminals, agents, spaces, run, theme, notify, appHome, layout, openOverlay, shared, setShared, nextCommand, props } from "herdr";
+
+const alpha = (c, a) => `${String(c ?? "#000000").slice(0, 7)}${a}`;
 
 // Spaces. herdr-sessions/spaces.py sorts every session into one of the spaces in spaces.json
 // (none: no sorting, every session listed); the Herdr sessions panel shares the answer as "sessions.spaces"
@@ -167,10 +169,10 @@ const terminalFor = (s, all) =>
   (s.current && s.terminal ? all.find((k) => k.state === "live" && k.address === s.terminal) : undefined);
 
 // Idle: a ring; working: the spinner; blocked and done: a dot in their color; not open: room only.
-function dot(t, status) {
-  if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
-  if (status === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
-  return div().size(7).mx(3).flex_none().rounded(4).when(Boolean(t[status]), (el) => el.bg(t[status]));
+function dot(t, status, pixel = false) {
+  if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(pixel ? 10 : 12).mx(1).flex_none().text_color(t.working).spin(900);
+  if (status === "idle") return div().size(pixel ? 6 : 7).mx(pixel ? 2 : 3).flex_none().rounded(pixel ? 0 : 4).border(1.5).border_color(t.idle ?? t.dim);
+  return div().size(pixel ? 6 : 7).mx(pixel ? 2 : 3).flex_none().rounded(pixel ? 0 : 4).when(Boolean(t[status]), (el) => el.bg(t[status]));
 }
 
 export default class CodexSessions extends View {
@@ -328,6 +330,7 @@ export default class CodexSessions extends View {
 
   render(cx) {
     const t = theme();
+    const pixel = Boolean(props()?.pixel ?? shared("layout") === "frieren-pixel");
     const rail = narrow();
     const now = Date.now();
     const all = terminals();
@@ -380,27 +383,27 @@ export default class CodexSessions extends View {
           .hover((el) => el.bg(t.hover))
           .tooltip(`${s.title}\n${tip}`)
           .on_click(() => this.open(s))
-          .child(dot(t, a?.status)));
+          .child(dot(t, a?.status, pixel)));
       }
       return right(h_flex()
         .id(`cx-${s.id}`)
-        .px(8)
-        .h(30)
+        .px(pixel ? 6 : 8)
+        .h(pixel ? 23 : 30)
         .flex_none()
-        .rounded(8)
+        .rounded(pixel ? 0 : 8)
         .items_center()
-        .gap(8)
+        .gap(pixel ? 6 : 8)
         .when(Boolean(a?.focused), (el) => el.bg(t.selected))
         .cursor_pointer()
         .hover((el) => el.bg(t.hover))
         .tooltip(tip)
         .on_click(() => this.open(s))
-        .child(dot(t, a?.status))
+        .child(dot(t, a?.status, pixel))
         .child(div().flex_1().min_w(0).truncate().text_color(s.folder ? t.foreground : t.dim).child(s.title || "(untitled)"))
-        .when(Boolean(s.link), (el) => el.child(div().flex_none().text_size(11).text_color(t.accent).child("⇄")))
-        .when(elsewhere, (el) => el.child(div().flex_none().px(5).h(16).rounded(4).bg(t.raised).text_size(10).text_color(t.dim).flex().items_center().child("open")))
-        .when(Boolean(every && sorted(s)), (el) => el.child(div().flex_none().max_w(52).truncate().text_size(10).text_color(t.muted).child(sorted(s))))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(now - (s.last ?? 0)))));
+        .when(Boolean(s.link), (el) => el.child(div().flex_none().when(pixel, (d) => d.font_family("Galmuri9")).text_size(pixel ? 10 : 11).text_color(t.accent).child("⇄")))
+        .when(elsewhere, (el) => el.child(div().flex_none().px(pixel ? 4 : 5).h(pixel ? 14 : 16).rounded(pixel ? 0 : 4).bg(t.raised).when(pixel, (d) => d.font_family("Galmuri9")).text_size(10).text_color(t.dim).flex().items_center().child("open")))
+        .when(Boolean(every && sorted(s)), (el) => el.child(div().flex_none().max_w(52).truncate().when(pixel, (d) => d.font_family("Galmuri9")).text_size(10).text_color(t.muted).child(sorted(s))))
+        .child(div().flex_none().when(pixel, (d) => d.font_family("Galmuri9")).text_size(pixel ? 10 : 11).text_color(t.dim).child(ago(now - (s.last ?? 0)))));
     };
 
     // Pinned in the app's order, then date groups in list order. A header folds its group
@@ -422,13 +425,14 @@ export default class CodexSessions extends View {
       const open = !isFolded(g.label);
       return h_flex()
         .id(`cx-group-${i}`)
-        .px(8)
-        .pt(8)
-        .h(30)
+        .px(pixel ? 6 : 8)
+        .pt(pixel ? 3 : 8)
+        .h(pixel ? 20 : 30)
         .flex_none()
         .gap(6)
         .items_center()
-        .text_size(11)
+        .when(pixel, (el) => el.font_family("Galmuri9"))
+        .text_size(pixel ? 10 : 11)
         .font_medium()
         .text_color(t.dim)
         .cursor_pointer()
@@ -441,7 +445,7 @@ export default class CodexSessions extends View {
         .child(div().truncate().child(g.label))
         .when(!open, (el) => el.child(div().child(String(g.members.length))))
         .child(div().flex_1())
-        .when(!open, (el) => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none()));
+        .when(!open, (el) => el.child(svg(pixel ? "mods/pixel-chrome/icons/chevron-right.svg" : "mods/workspace-chrome/chevron-right.svg").size(pixel ? 9 : 11).flex_none()));
     };
     const rows = rail ? list.map(row) : groups.flatMap((g, i) => [header(g, i), ...(isFolded(g.label) ? [] : g.members.map(row))]);
 
@@ -450,11 +454,12 @@ export default class CodexSessions extends View {
       const counts = FILTERS.map((f) => listed.filter((s) => f.keep(when(s))).length);
       const kept = listed.filter(always);
       const extra = FILTERS.map((f) => kept.filter((s) => !f.keep(when(s))).length);
-      const need = 27 + FILTERS.reduce((n, f, i) => n + 15 + 6.5 * f.label.length + 6 * String(counts[i]).length, 0);
+      const need = (pixel ? 20 : 27) + FILTERS.reduce((n, f, i) => n + (pixel ? 12 : 15) + (pixel ? 5.8 : 6.5) * f.label.length + (pixel ? 5.5 : 6) * String(counts[i]).length, 0);
       const numbers = this.width == null || this.width >= need;
       return h_flex()
-        .px(11)
-        .h(18)
+        .px(pixel ? 8 : 11)
+        .when(pixel, (el) => el.mt(4).mb(1))
+        .h(pixel ? 17 : 18)
         .flex_none()
         .gap(2)
         .items_center()
@@ -463,13 +468,14 @@ export default class CodexSessions extends View {
           const on = f === filter;
           return h_flex()
             .id(`cx-filter-${f.id}`)
-            .px(5)
-            .h(16)
+            .px(pixel ? 4 : 5)
+            .h(pixel ? 15 : 16)
             .flex_none()
             .gap(3)
             .items_center()
-            .rounded(4)
-            .text_size(11)
+            .rounded(pixel ? 0 : 4)
+            .when(pixel, (el) => el.font_family("Galmuri9"))
+            .text_size(pixel ? 10 : 11)
             .font_medium()
             .text_color(on ? t.foreground : t.dim)
             .when(on, (el) => el.bg(t.raised))
@@ -490,15 +496,16 @@ export default class CodexSessions extends View {
       const on = Boolean(here);
       return div()
         .id("cx-scope")
-        .mr(8)
-        .px(5)
-        .h(16)
+        .mr(pixel ? 0 : 8)
+        .px(pixel ? 4 : 5)
+        .h(pixel ? 15 : 16)
         .flex_none()
         .flex()
         .items_center()
-        .rounded(4)
+        .rounded(pixel ? 0 : 4)
         .bg(t.raised)
-        .text_size(10.5)
+        .when(pixel, (el) => el.font_family("Galmuri9"))
+        .text_size(pixel ? 10 : 10.5)
         .font_medium()
         .text_color(on || every ? t.foreground : t.dim)
         .when(Boolean(every), (el) => el.tooltip(`${every.name}: every space's threads in one list, each row naming its space\nNot sorted ones fold at the bottom`))
@@ -513,7 +520,7 @@ export default class CodexSessions extends View {
         .child(on ? shownSorted.name : "All spaces");
     };
 
-    const note = (text, color) => div().px(16).py(4).text_size(12).text_color(color).child(text);
+    const note = (text, color) => div().px(pixel ? 10 : 16).py(4).when(pixel, (el) => el.font_family("Galmuri9")).text_size(pixel ? 10 : 12).text_color(color).child(text);
     return v_flex()
       .id("cx-root")
       .on_size_change((size, cx) => {
@@ -523,50 +530,48 @@ export default class CodexSessions extends View {
       })
       .size_full()
       .min_h(0)
-      .bg(t.chrome)
-      .border_t(1)
-      .border_color(t.border)
-      .text_size(13)
+      .when(!pixel, (el) => el.bg(t.chrome).border_t(1).border_color(t.border))
+      .when(pixel, (el) => el.border_t(2).border_color(alpha(t.border, "60")))
+      .text_size(pixel ? 11 : 13)
       .when(!rail, (el) => el
         .child(h_flex()
-          .px(16)
-          .h(41)
-          .pt(14)
-          .pb(5)
+          .when(pixel, (el) => el.pl(8).pr(8).h(28).gap(6).border_b(2).border_color(alpha(t.border, "60")))
+          .when(!pixel, (el) => el.px(16).h(41).pt(14).pb(5))
           .flex_none()
           .items_center()
           .justify_between()
-          .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_medium().text_color(t.dim).child("Codex sessions"))
+          .when(pixel, (el) => el.child(image("mods/pixel-chrome/icons/agents/codex.svg").size(16).flex_none()))
+          .child(div().flex_1().min_w(0).truncate().text_size(pixel ? 11 : 11.5).font_medium().text_color(pixel ? t.accent : t.dim).child("Codex sessions"))
           .when(Boolean(shownSorted || every), (el) => el.child(scopeChip()))
           .child(div()
             .id("cx-search")
-            .mr(10)
+            .mr(pixel ? 0 : 10)
             .text_color(t.dim)
-            .hover((el) => el.text_color(t.foreground))
+            .hover((el) => el.text_color(pixel ? t.accent : t.foreground))
             .tooltip("Find a session (Ctrl+Shift+S)")
             .on_click(() => {
               setShared("sessions.search.kind", "codex");
               run("mod.open", { name: "session-search" });
             })
-            .child(svg("mods/workspace-chrome/search.svg").size(13)))
+            .child(svg(pixel ? "mods/pixel-chrome/icons/search.svg" : "mods/workspace-chrome/search.svg").size(pixel ? 12 : 13)))
           .child(this.spin
-            ? svg("mods/workspace-chrome/spinner.svg").size(13).flex_none().text_color(t.dim).spin(900)
+            ? svg("mods/workspace-chrome/spinner.svg").size(pixel ? 12 : 13).flex_none().text_color(t.dim).spin(900)
             : div()
               .id("cx-refresh")
               .text_color(t.dim)
-              .hover((el) => el.text_color(t.foreground))
+              .hover((el) => el.text_color(pixel ? t.accent : t.foreground))
               .tooltip("Refresh")
               .on_click((_e, cx) => {
                 this.spin = true;
                 this.refresh(cx);
                 cx.notify();
               })
-              .child(svg("mods/codex-sessions/refresh.svg").size(13))))
+              .child(svg("mods/codex-sessions/refresh.svg").size(pixel ? 12 : 13))))
         .child(filterBar())
         .when(Boolean(this.error), (el) => el.child(note(this.error, t.blocked)))
         .when(this.threads?.length === 0, (el) => el.child(note("No Codex app sessions.", t.dim)))
         .when(Boolean(here) && this.threads?.length > 0 && listed.length === 0, (el) => el.child(note(`No threads sorted into ${here.name}.`, t.dim)))
         .when(Boolean(filter.empty) && listed.length > 0 && list.length === 0, (el) => el.child(note(`No sessions ${filter.empty}.`, t.dim))))
-      .child(v_flex().id("cx-list").flex_1().min_h(0).px(rail ? 0 : 8).overflow_y_scrollbar().mode("always").children(rows));
+      .child(v_flex().id("cx-list").flex_1().min_h(0).px(rail ? 0 : (pixel ? 6 : 8)).overflow_y_scrollbar().mode("always").children(rows));
   }
 }
