@@ -69,10 +69,38 @@ function ago(ms, now) {
 // only when the last reading is this old, so saving the mod doesn't ask the providers again (Claude answers 429 then).
 const EVERY = 5 * 60000;
 
+// Runs a Python script with "python", else the Windows launcher "py -3" (a python.org install without "Add to PATH"
+// has only that). Without Python, Windows' Store stand-in for "python" answers 9009. Null: no Python at all.
+async function python(args, options) {
+  for (const [command, first] of [["python", []], ["py", ["-3"]]]) {
+    try {
+      const r = await exec(command, [...first, ...args], options);
+      if (r.code !== 9009 && !/Python was not found/i.test(r.stderr ?? "")) return r;
+    } catch {}
+  }
+  return null;
+}
+
+// What the empty bar says when a reading found nothing to show, and the tooltip that says what to do.
+const NO_PYTHON = [
+  "Python needed",
+  "The usage chips are read by a small Python script (mods/usage-gauge/usage.py).\n" +
+    "Install Python 3.10 or newer from python.org and tick \"Add python.exe to PATH\".\nThen click here.",
+];
+const NO_LOGIN = [
+  "No logins found",
+  "No Claude Code or Codex login was found on this PC.\n" +
+    "Claude: run `claude` in a terminal and log in once.\n" +
+    "Codex: log in in the Codex app, or run `codex login`.\n" +
+    "Then click here. More accounts: README, \"More than one account\".",
+];
+
 export default class UsageGauge extends View {
   init(_props, cx) {
     this.data = null;
     this.busy = false;
+    // [text, tooltip] when the last reading failed: no Python, or usage.py stopped with an error.
+    this.problem = null;
     cx.spawn(async (cx) => {
       // The last reading first, so the bar isn't empty while the new one comes in. The file may start with a BOM.
       try {
@@ -130,16 +158,39 @@ export default class UsageGauge extends View {
     this.tried = Date.now();
     cx.notify();
     cx.spawn(async (cx) => {
+      // A first reading starts the Codex app-server once per account, which can take longer than exec's 30s default.
+      const r = await python(["-X", "utf8", `${appHome()}/mods/usage-gauge/usage.py`], { timeout: 120000 });
       try {
-        const r = await exec("python", ["-X", "utf8", `${appHome()}/mods/usage-gauge/usage.py`]);
-        if (r.code === 0) {
+        if (!r) this.problem = NO_PYTHON;
+        else if (r.code !== 0) throw new Error((r.stderr || r.stdout || `exit ${r.code}`).trim().split("\n").slice(-3).join("\n"));
+        else {
           this.data = JSON.parse(r.stdout);
+          this.problem = null;
           share(this.data);
         }
-      } catch {}
+      } catch (e) {
+        this.problem = ["Usage unreadable", `usage.py failed:\n${e?.message ?? e}\nClick: try again`];
+      }
       this.busy = false;
       cx.notify();
     });
+  }
+
+  // The bar with no chips: reading, a problem, no logins, or nothing read yet. A click reads again.
+  empty(t) {
+    const [text, tip] = this.busy ? ["Reading usage…", null]
+      : this.problem ?? (this.data ? NO_LOGIN : ["No usage data", "Click: read now"]);
+    return div()
+      .id("ug-empty")
+      .px(6)
+      .text_size(11)
+      .text_color(this.problem && !this.busy ? t.working : t.dim)
+      .cursor_pointer()
+      .hover((el) => el.text_color(t.foreground))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => this.refresh(cx))
+      .when(Boolean(tip), (el) => el.tooltip(tip))
+      .child(text);
   }
 
   render(cx) {
@@ -270,7 +321,7 @@ export default class UsageGauge extends View {
       .gap(12)
       .items_center()
       .bg(t.chrome)
-      .when(!accounts.length, (el) => el.child(div().text_size(11).text_color(t.dim).child(this.busy ? "Reading usage…" : "No usage data")))
+      .when(!accounts.length, (el) => el.child(this.empty(t)))
       // In a narrow bar (a small window) the chips scroll sideways and the Results button stays in view.
       .child(h_flex().id("ug-chips").flex_initial().min_w(0).h_full().gap(12).items_center().overflow_x_scrollbar()
         .children([group("claude"), group("codex")].filter(Boolean)))

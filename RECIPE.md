@@ -214,18 +214,23 @@ hidden, 1px `border`)], `status` block (`workspace-status`, 28px)]. Root also se
 `mods/pane/close.svg`.
 
 **Mods** (all `"place": "none"`):
-- `usage-gauge` (`main.js`, `usage.py`, `reset.py`): runs `python -X utf8 usage.py`, which prints
-  `{at, accounts: [{agent, name, email, login, plan, windows: [{label, used, resets}], credits, resets,
+- `usage-gauge` (`main.js`, `usage.py`, `reset.py`): runs `python -X utf8 usage.py` (else `py -3`;
+  timeout 120s), which prints `{at, accounts: [{agent, name, email, login, plan, windows: [{label, used, resets}], credits, resets,
   warning, error, stale, retry_at}]}` and caches it in `%LOCALAPPDATA%\herdr-sessions\usage.json`.
-  Claude accounts are `~/.claude` plus every `~/.local/bin/claude*.cmd` that sets `CLAUDE_CONFIG_DIR`.
+  Claude accounts: `~/.claude` once it holds `.credentials.json`, every `~/.local/bin/claude*.cmd` that
+  sets `CLAUDE_CONFIG_DIR`, and other `~/.claude-<name>` folders with that file (named `claude-<name>`).
   Each reads `.credentials.json` → `GET https://api.anthropic.com/api/oauth/usage` (header
   `anthropic-beta: oauth-2025-04-20`; `five_hour`, `seven_day`) and, once per token,
-  `/api/oauth/profile` for the real login. Codex accounts are `CODEX_HOME` or `~/.codex`, plus every
-  `~/.local/share/codex-accounts/<name>` that has a `~/.local/bin/<name>.cmd`. Each starts the newest
-  `%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe app-server --listen stdio://` with that `CODEX_HOME`
-  (`initialize`, then `account/rateLimits/read`). Windows are named by `windowDurationMins`: up to 6h
-  `Nh`, up to 8 days `weekly`, longer `Nd` (Claude's are `5h` and `weekly`). Claude chips show only
-  `weekly`. Sets shared `usage.accounts`
+  `/api/oauth/profile` for the real login. Codex accounts: `CODEX_HOME` or `~/.codex` once it holds
+  `auth.json`, every `~/.local/share/codex-accounts/<name>` that has a `~/.local/bin/<name>.cmd`, and
+  other `~/.codex-<name>` folders with `auth.json`. Each folder counts once. Each starts `codex app-server
+  --listen stdio://` with that `CODEX_HOME` (`initialize`, then `account/rateLimits/read`): the newest
+  `%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe`, else `codex` on PATH (for npm's `codex.cmd`, the
+  `codex.exe` inside its `node_modules\@openai\codex`; a `.cmd` is stopped with `taskkill /T`). With no
+  login the bar says `No logins found`, without Python `Python needed` (tooltips say what to do; a click
+  reads again). `usage.py --accounts` lists what it finds, reading nothing online. Windows are named by
+  `windowDurationMins`: up to 6h `Nh`, up to 8 days `weekly`, longer `Nd` (Claude's are `5h` and
+  `weekly`). Claude chips show only `weekly`. Sets shared `usage.accounts`
   (`{name: {used, window, login, warning}}`) for the pane headers and cards. Takes command
   `usage-gauge.refresh`. `reset.py <account> [--dry-run]` calls `account/rateLimitResetCredit/consume`
   with the soonest-expiring pass.

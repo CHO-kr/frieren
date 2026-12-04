@@ -327,8 +327,8 @@ no settings changed.
 | Windows 10/11, Windows PowerShell 5.1 | the mods use PowerShell, `.cmd` wrappers and Windows APIs |
 | [Herdr](https://herdr.dev) desktop app with `hc` on PATH | the app itself; Frieren Pixel reads agent screens with `hc read` |
 | Python 3.10+ on PATH, with [Pillow](https://pypi.org/project/pillow/) | usage, session lists, thumbnails, clipboard images |
-| Claude Code at `~/.local/bin/claude.exe` and the Claude desktop app | the Claude session list |
-| Codex desktop app (`%LOCALAPPDATA%\OpenAI\Codex\bin\…\codex.exe`) | the Codex session list and gauges |
+| Claude Code at `~/.local/bin/claude.exe` and the Claude desktop app | the Claude session list; the usage gauges read Claude Code's login (run `claude` and log in once) |
+| Codex desktop app (`%LOCALAPPDATA%\OpenAI\Codex\bin\…\codex.exe`) | the Codex session list and gauges (the gauges also work with only the Codex CLI on PATH) |
 | `git` on PATH | the git summary under each space |
 | `ffmpeg` (optional) | video thumbnails in the results panel |
 | [zstandard](https://pypi.org/project/zstandard/) (optional) | sorting sessions into spaces: Codex compresses older transcripts (`.jsonl.zst`); without it those threads are sorted by title and folder only |
@@ -452,6 +452,10 @@ exit /b %errorlevel%
 
 Log in once with each wrapper (`claude2`, `codex2`), then click the gauges to refresh.
 
+The gauges also find accounts kept in `~/.claude-<name>` and `~/.codex-<name>` folders (the config
+folder you point `CLAUDE_CONFIG_DIR` or `CODEX_HOME` at), once they hold a login, and name them after
+the folder (`claude-work`). The session lists and menus still find accounts by the wrappers.
+
 ## Customize
 
 - **Scenes (Frieren Pixel)**: the interval is `SCENE_EVERY` (one hour) in `mods/pixel-chrome/main.js`;
@@ -552,6 +556,10 @@ Spending a Codex reset pass is permanent. It always asks for confirmation first.
   few hundred sessions); after that only what was added.
 - The Claude usage endpoint rate-limits frequent polling. The gauges read every 5 minutes and wait
   out `Retry-After` (`wait`).
+- The gauges read the logins Claude Code and Codex keep on disk. With none, the bar says
+  `No logins found`; without Python, `Python needed`. Hover it for what to do, then click it to read
+  again. `python mods/usage-gauge/usage.py --accounts` lists the accounts it finds without reading
+  anything online.
 - An account whose usage has no 5-hour window shows HP as `—`.
 - The motions come from reading the agent's screen, so a tool the screen doesn't show reads as thinking.
 - "Asks you" goes by how the agent's last message ends (a `?`, or "let me know", "which one", …), so a
@@ -680,7 +688,9 @@ in `LICENSES/`.
   Remote Control로 시작해서 Claude 데스크톱 앱 목록에도 떠요.
 - **세션 찾기:** `Ctrl+Shift+S`로 모든 세션을 제목·폴더·스페이스 이름으로 검색해요.
 - **사용량과 계정 표시:** 위쪽 막대에 계정별 사용량이 보이고, 창마다 어떤 계정과 모델로 돌고 있는지
-  표시돼요. 카드의 HP는 5시간 한도, MP는 주간 한도에서 남은 양이에요.
+  표시돼요. 카드의 HP는 5시간 한도, MP는 주간 한도에서 남은 양이에요. 사용량은 Claude Code(`claude`
+  실행 후 로그인)와 Codex(앱 또는 CLI)의 로그인으로 읽어요. 막대에 `No logins found`나
+  `Python needed`가 보이면 마우스를 올려 안내를 보고, 해결한 뒤 누르면 다시 읽어요.
 - **결과물 패널:** `Ctrl+Shift+R`로 지금 폴더의 최신 파일을 미리보기와 함께 열어요. 미리보기에서
   `←`/`→`로 넘겨 봐요.
 - **스크린샷 붙여넣기:** `Ctrl+V`로 붙여 넣으면 첨부 파일로 들어가요.

@@ -4,6 +4,7 @@
 #           sent only to Anthropic and never printed or stored; it is never refreshed here.
 #   Codex:  each account's app-server (account/rateLimits/read), as the Codex app asks it.
 # A failed read keeps the last good numbers, marked stale.
+#   python usage.py --accounts   lists the logins and the codex program it finds, reading nothing online.
 import base64
 import concurrent.futures
 import datetime
@@ -12,7 +13,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -20,6 +23,9 @@ import urllib.request
 
 HOME = os.path.expanduser("~")
 CACHE = os.path.join(os.environ.get("LOCALAPPDATA", HOME), "herdr-sessions", "usage.json")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+previous = {}
+now = 0
 
 
 def ms(value):
@@ -36,14 +42,48 @@ def read_json(path):
         return json.load(f)
 
 
+class Accounts:
+    """Account names and folders, each folder once. A folder that turns up again later (a wrapper and the
+    ~/.claude-* scan both find ~/.claude-2) keeps its first name."""
+
+    def __init__(self):
+        self.found, self.folders, self.names = [], set(), set()
+
+    def add(self, name, folder, *rest):
+        key = os.path.normcase(os.path.abspath(folder))
+        if key not in self.folders and name not in self.names:
+            self.folders.add(key)
+            self.names.add(name)
+            self.found.append((name, folder, *rest))
+
+
+def extra_folders(prefix, login):
+    """~/.<prefix>-<name> folders that hold a login file, as (name, folder): ~/.claude-work → claude-work."""
+    try:
+        names = sorted(os.listdir(HOME))
+    except OSError:
+        return []
+    return [(n[1:], os.path.join(HOME, n)) for n in names
+            if n.lower().startswith((f".{prefix}-", f".{prefix}_")) and os.path.isfile(os.path.join(HOME, n, login))]
+
+
 def claude_accounts():
-    found = [("claude", os.path.join(HOME, ".claude"), os.path.join(HOME, ".claude.json"))]
+    """Each Claude Code login as (name, config folder, profile file): ~/.claude, each ~/.local/bin/claude*.cmd's
+    CLAUDE_CONFIG_DIR (claude2 → ~/.claude-2), and any other ~/.claude-<name> folder. ~/.claude and the
+    ~/.claude-<name> folders count once they hold a login; a wrapper's folder always counts (its chip then asks
+    for a login)."""
+    found = Accounts()
+    default = os.path.join(HOME, ".claude")
+    if os.path.isfile(os.path.join(default, ".credentials.json")):
+        found.add("claude", default, os.path.join(HOME, ".claude.json"))
     for wrapper in sorted(glob.glob(os.path.join(HOME, r".local\bin\claude*.cmd"))):
         m = re.search(r'CLAUDE_CONFIG_DIR=([^"\r\n]+)', open(wrapper, encoding="utf-8", errors="replace").read())
         if m:
             folder = os.path.expandvars(m.group(1))
-            found.append((os.path.splitext(os.path.basename(wrapper))[0], folder, os.path.join(folder, ".claude.json")))
-    return found
+            found.add(os.path.splitext(os.path.basename(wrapper))[0], folder, os.path.join(folder, ".claude.json"))
+    for name, folder in extra_folders("claude", ".credentials.json"):
+        found.add(name, folder, os.path.join(folder, ".claude.json"))
+    return found.found
 
 
 class Wait(RuntimeError):
@@ -52,6 +92,10 @@ class Wait(RuntimeError):
     def __init__(self, message, seconds):
         super().__init__(message)
         self.seconds = seconds
+
+
+class LoggedOut(RuntimeError):
+    """No login, or an expired one: the chip says "login" instead of showing old numbers."""
 
 
 def claude_login(name, token, recorded):
@@ -78,7 +122,10 @@ def claude_usage(name, folder, profile):
         out["email"] = read_json(profile).get("oauthAccount", {}).get("emailAddress")
     except (OSError, ValueError):
         pass
-    oauth = read_json(os.path.join(folder, ".credentials.json"))["claudeAiOauth"]
+    credentials = os.path.join(folder, ".credentials.json")
+    if not os.path.isfile(credentials):
+        raise LoggedOut(f"Not logged in. Run `{name}` in a terminal and log in once.")
+    oauth = read_json(credentials)["claudeAiOauth"]
     out.update(claude_login(name, oauth["accessToken"], out["email"]))
     req = urllib.request.Request("https://api.anthropic.com/api/oauth/usage",
                                  headers={"Authorization": "Bearer " + oauth["accessToken"], "anthropic-beta": "oauth-2025-04-20"})
@@ -91,7 +138,9 @@ def claude_usage(name, folder, profile):
             # server's Retry-After only keeps the account limited longer.
             seconds = int(e.headers.get("retry-after") or 600)
             raise Wait(f"Usage reads for this account are rate-limited. Reading again in {round(seconds / 60)} min.", seconds)
-        raise RuntimeError({401: "Login expired. Open Claude Code once with this account to renew it."}.get(e.code, f"HTTP {e.code}"))
+        if e.code == 401:
+            raise LoggedOut("Login expired. Open Claude Code once with this account to renew it.")
+        raise RuntimeError(f"HTTP {e.code}")
     # minutes: the window's length, for the pace tick (how much of its time has gone).
     windows = [("5h", data.get("five_hour"), 5 * 60), ("weekly", data.get("seven_day"), 7 * 24 * 60)]
     out["windows"] = [{"label": label, "used": round(w["utilization"]), "resets": ms(w.get("resets_at")), "minutes": minutes}
@@ -110,20 +159,57 @@ def span(minutes):
     return f"{round(minutes / 1440)}d"
 
 
-def codex_exe():
+def codex_program():
+    """The codex program to start an app-server with: the Codex app's own copy, else the Codex CLI on PATH.
+    npm's codex.cmd starts node, which starts a codex.exe inside the package; that codex.exe is used when it's
+    there, so stopping it ends the app-server."""
     exes = sorted(glob.glob(os.path.expandvars(r"%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe")), key=os.path.getmtime, reverse=True)
-    if not exes:
-        raise RuntimeError("codex.exe not found.")
-    return exes[0]
+    if exes:
+        return exes[0]
+    found = shutil.which("codex")
+    if found and found.lower().endswith((".cmd", ".bat")):
+        package = os.path.join(os.path.dirname(found), "node_modules", "@openai", "codex")
+        inner = sorted(glob.glob(os.path.join(package, "**", "codex.exe"), recursive=True), key=os.path.getmtime, reverse=True)
+        if inner:
+            return inner[0]
+    if found and not found.lower().endswith(".ps1"):
+        return found
+    raise RuntimeError("Codex not found. Install the Codex app, or the Codex CLI (npm install -g @openai/codex).")
 
 
 def codex_accounts():
-    found = [("codex", os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex"))]
+    """Each Codex login as (name, CODEX_HOME): ~/.codex (or $CODEX_HOME), each ~/.local/share/codex-accounts/<name>
+    with its ~/.local/bin/<name>.cmd, and any other ~/.codex-<name> folder. ~/.codex and the ~/.codex-<name>
+    folders count once they hold a login (auth.json); a wrapper's folder always counts."""
+    found = Accounts()
+    default = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
+    if os.path.isfile(os.path.join(default, "auth.json")):
+        found.add("codex", default)
     others = os.path.join(HOME, r".local\share\codex-accounts")
     for name in sorted(os.listdir(others)) if os.path.isdir(others) else []:
         if os.path.isfile(os.path.join(HOME, rf".local\bin\{name}.cmd")):
-            found.append((name, os.path.join(others, name)))
-    return found
+            found.add(name, os.path.join(others, name))
+    for name, folder in extra_folders("codex", "auth.json"):
+        found.add(name, folder)
+    return found.found
+
+
+def app_server(home):
+    """A Codex app-server for this account's CODEX_HOME, answering JSON lines on stdin/stdout."""
+    program = codex_program()
+    return subprocess.Popen([program, "app-server", "--listen", "stdio://"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, encoding="utf-8", env={**os.environ, "CODEX_HOME": home},
+                            creationflags=NO_WINDOW)
+
+
+def stop(proc):
+    """Ends an app-server. Started through a .cmd, the codex.exe under it goes too."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt" and str(proc.args[0]).lower().endswith((".cmd", ".bat")):
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+    else:
+        proc.kill()
 
 
 def codex_usage(name, home):
@@ -133,10 +219,8 @@ def codex_usage(name, home):
         out["email"] = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))).get("email")
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         pass
-    proc = subprocess.Popen([codex_exe(), "app-server", "--listen", "stdio://"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, encoding="utf-8", env={**os.environ, "CODEX_HOME": home},
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    watchdog = threading.Timer(40, proc.kill)
+    proc = app_server(home)
+    watchdog = threading.Timer(40, stop, [proc])
     watchdog.daemon = True
     watchdog.start()
 
@@ -164,7 +248,8 @@ def codex_usage(name, home):
         result = answer(2)
         limits = result["rateLimits"]
     finally:
-        proc.kill()
+        watchdog.cancel()
+        stop(proc)
     found = [w for w in (limits.get("primary"), limits.get("secondary")) if w]
     found.sort(key=lambda w: w.get("windowDurationMins") or 0)
     out["plan"] = limits.get("planType")
@@ -183,14 +268,6 @@ def codex_usage(name, home):
     return out
 
 
-try:
-    previous = {(a["agent"], a["name"]): a for a in read_json(CACHE)["accounts"]}
-except (OSError, ValueError, KeyError):
-    previous = {}
-
-now = int(time.time() * 1000)
-
-
 def waiting(agent, args):
     """The last row of an account the server told us to leave alone for now. A new Claude login
     is another account (or a fresh token), so it doesn't inherit the wait."""
@@ -207,41 +284,74 @@ def waiting(agent, args):
     return row
 
 
-jobs = [(claude_usage, a) for a in claude_accounts()] + [(codex_usage, a) for a in codex_accounts()]
-accounts = []
-with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-    futures = [(fn, args, None if waiting("claude" if fn is claude_usage else "codex", args) else pool.submit(fn, *args))
-               for fn, args in jobs]
-    for fn, args, future in futures:
-        agent = "claude" if fn is claude_usage else "codex"
-        if future is None:
-            row = dict(waiting(agent, args))
-            row["error"] = f"Usage reads for this account are rate-limited. Reading again in {max(1, round((row['retry_at'] - now) / 60000))} min."
-            if agent == "claude":
-                # The login check is another endpoint, so it still runs while usage waits.
-                try:
-                    token = read_json(os.path.join(args[1], ".credentials.json"))["claudeAiOauth"]["accessToken"]
-                    row.update(claude_login(args[0], token, row.get("email")))
-                except (OSError, ValueError, KeyError):
-                    pass
-            accounts.append(row)
-            continue
-        try:
-            row = future.result()
-            row.update(checked=now, stale=False, error=None, retry_at=None, login_needed=None)
-        except Exception as e:
-            row = dict(previous.get((agent, args[0])) or {"agent": agent, "name": args[0], "windows": []})
-            error = str(e) or type(e).__name__
-            # Logged out (Codex: no auth.json, app-server says "authentication required";
-            # Claude: 401). The chip says so instead of showing the last numbers as if current.
-            login_needed = "authentication required" in error or error.startswith("Login expired")
-            if login_needed and agent == "codex":
-                error = f"Logged out, so usage can't be read. Run `{args[0]} login` in a terminal to log in again."
-            row.update(stale=True, error=error, login_needed=login_needed or None,
-                       retry_at=now + e.seconds * 1000 if isinstance(e, Wait) else None)
-        accounts.append(row)
+def codex_login_hint(name, home):
+    """How to log this Codex account in again: its wrapper (codex2 login), else codex with its CODEX_HOME."""
+    if name == "codex" or os.path.isfile(os.path.join(HOME, rf".local\bin\{name}.cmd")):
+        return f"Run `{name} login` in a terminal to log in again."
+    return f"Set CODEX_HOME={home} and run `codex login` to log in again."
 
-os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-with open(CACHE, "w", encoding="utf-8") as f:
-    json.dump({"at": now, "accounts": accounts}, f, ensure_ascii=False)
-print(json.dumps({"at": now, "accounts": accounts}, ensure_ascii=False))
+
+def show_accounts():
+    """--accounts: what a reading would ask, and nothing online."""
+    try:
+        program = codex_program()
+    except RuntimeError as e:
+        program = str(e)
+    print(json.dumps({"claude": [{"name": n, "folder": f} for n, f, _ in claude_accounts()],
+                      "codex": [{"name": n, "folder": f} for n, f in codex_accounts()],
+                      "codex_program": program}, ensure_ascii=False, indent=1))
+
+
+def main():
+    global previous, now
+    if "--accounts" in sys.argv[1:]:
+        return show_accounts()
+    try:
+        previous = {(a["agent"], a["name"]): a for a in read_json(CACHE)["accounts"]}
+    except (OSError, ValueError, KeyError):
+        previous = {}
+    now = int(time.time() * 1000)
+
+    jobs = [(claude_usage, a) for a in claude_accounts()] + [(codex_usage, a) for a in codex_accounts()]
+    accounts = []
+    # No login at all gives no jobs (a pool needs at least one worker).
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
+        futures = [(fn, args, None if waiting("claude" if fn is claude_usage else "codex", args) else pool.submit(fn, *args))
+                   for fn, args in jobs]
+        for fn, args, future in futures:
+            agent = "claude" if fn is claude_usage else "codex"
+            if future is None:
+                row = dict(waiting(agent, args))
+                row["error"] = f"Usage reads for this account are rate-limited. Reading again in {max(1, round((row['retry_at'] - now) / 60000))} min."
+                if agent == "claude":
+                    # The login check is another endpoint, so it still runs while usage waits.
+                    try:
+                        token = read_json(os.path.join(args[1], ".credentials.json"))["claudeAiOauth"]["accessToken"]
+                        row.update(claude_login(args[0], token, row.get("email")))
+                    except (OSError, ValueError, KeyError):
+                        pass
+                accounts.append(row)
+                continue
+            try:
+                row = future.result()
+                row.update(checked=now, stale=False, error=None, retry_at=None, login_needed=None)
+            except Exception as e:
+                row = dict(previous.get((agent, args[0])) or {"agent": agent, "name": args[0], "windows": []})
+                error = str(e) or type(e).__name__
+                # Logged out (Codex: no auth.json, app-server says "authentication required";
+                # Claude: no .credentials.json, or 401). The chip says so instead of showing the last numbers as if current.
+                login_needed = isinstance(e, LoggedOut) or "authentication required" in error
+                if login_needed and agent == "codex":
+                    error = f"Logged out, so usage can't be read. {codex_login_hint(*args)}"
+                row.update(stale=True, error=error, login_needed=login_needed or None,
+                           retry_at=now + e.seconds * 1000 if isinstance(e, Wait) else None)
+            accounts.append(row)
+
+    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+    with open(CACHE, "w", encoding="utf-8") as f:
+        json.dump({"at": now, "accounts": accounts}, f, ensure_ascii=False)
+    print(json.dumps({"at": now, "accounts": accounts}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

@@ -3,27 +3,25 @@
 # only runs this after the person confirms.
 #   python -X utf8 reset.py <account> [--dry-run]   (--dry-run lists the passes, spends nothing)
 # Prints {"outcome": "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed", ...} as JSON.
-import glob
 import json
-import os
-import subprocess
 import sys
 import threading
 import uuid
 
+# The accounts and the codex program are found as usage.py finds them (this folder is on sys.path).
+from usage import app_server, codex_accounts, stop
+
 name = sys.argv[1]
 dry = "--dry-run" in sys.argv[2:]
-home = os.path.expanduser(r"~\.codex") if name == "codex" else os.path.join(os.path.expanduser(r"~\.local\share\codex-accounts"), name)
-if not os.path.isdir(home):
-    sys.exit(f"no Codex account folder for {name}")
+home = dict(codex_accounts()).get(name)
+if not home:
+    sys.exit(f"no Codex login for {name}")
 
-exes = sorted(glob.glob(os.path.expandvars(r"%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe")), key=os.path.getmtime, reverse=True)
-if not exes:
-    sys.exit("codex.exe not found under %LOCALAPPDATA%\\OpenAI\\Codex\\bin")
-proc = subprocess.Popen([exes[0], "app-server", "--listen", "stdio://"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL, encoding="utf-8", env={**os.environ, "CODEX_HOME": home},
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-watchdog = threading.Timer(60, proc.kill)
+try:
+    proc = app_server(home)
+except RuntimeError as e:
+    sys.exit(str(e))
+watchdog = threading.Timer(60, stop, [proc])
 watchdog.daemon = True
 watchdog.start()
 
@@ -76,5 +74,6 @@ try:
 except RuntimeError as e:
     sys.exit(str(e))
 finally:
-    proc.kill()
+    watchdog.cancel()
+    stop(proc)
 sys.stdout.write(json.dumps(out, ensure_ascii=False))
