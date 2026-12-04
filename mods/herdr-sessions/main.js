@@ -5,12 +5,13 @@
 // terminal, go to the Claude and Codex panels. A click goes to the session's tab, or resumes it in
 // a new tab with the account that made it; a right click offers the other accounts, a copy,
 // hiding and deleting. A session in a pane added to a tab is folded into the tab's main session:
-// opening that brings the panes back beside it (see openWithPanes).
+// opening that brings the panes back beside it (see openWithPanes). A tab left with a bare shell
+// after the PC or Herdr went down gets its session back in place (see TRIED).
 // This panel also runs spaces.py every minute and shares its answer with the other panels.
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, terminals, agents, panes, spaces, run, theme, notify, appHome, layout, openOverlay, shared, setShared, nextCommand } from "herdr";
+import { exec, hc, checking, terminals, agents, panes, spaces, run, theme, notify, appHome, layout, openOverlay, shared, setShared, nextCommand } from "herdr";
 
 // The session-search window (Ctrl+Shift+S) hands its pick here, to open as if clicked in this list.
 const REQUEST = "sessions.request.herdr";
@@ -212,6 +213,25 @@ function codexArgv(s, account, verb) {
   return argv;
 }
 
+// A tab whose terminal was lost (the PC or the core went down) comes back with a bare shell in the
+// same place, and list.py lists the session it ran under "stopped" (every panel's, not only this
+// one's). It is resumed there: its command is pasted into that shell (`hc send` from the app is a
+// plain paste), once per shell, and only while the shell shows nothing but its prompt, so nothing
+// someone is typing is touched. A click on such a session does the same.
+// The panel only runs once it has been shown, so the layout also keeps a 0px copy with props
+// {background: true} that does just this (no list on screen, no space sorting, no requests). Each try
+// is marked in shared state before anything is awaited, so two copies never paste into one shell.
+const TRIED = "sessions.resumed"; // shared: ["<terminal>@<shell start>", ...]
+const claimTry = (mark) => {
+  const tried = shared(TRIED) ?? [];
+  if (tried.includes(mark)) return false;
+  setShared(TRIED, [...tried, mark].slice(-200));
+  return true;
+};
+const quote = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const shellLine = (folder, argv) => `${folder ? `Set-Location -LiteralPath ${quote(folder)}; ` : ""}& ${argv.map(quote).join(" ")}`;
+const atPrompt = (screen) => /^PS [^\r\n>]*>$/.test(String(screen ?? "").split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean).at(-1) ?? "");
+
 // Idle: a ring; working: the spinner; blocked and done: a dot in their color; not open: room only.
 function dot(t, status) {
   if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
@@ -231,8 +251,12 @@ export default class HerdrSessions extends View {
     this.scope = localStorage.getItem("scope") ?? "space";
     this.width = null;
     this.sorting = false;
+    this.stopped = [];
+    this.resuming = false;
+    this.background = Boolean(_props?.background);
     this.refresh(cx);
     cx.timer.every(30000, (cx) => this.refresh(cx));
+    if (this.background) return;
     this.sortSpaces(cx);
     cx.timer.every(60000, (cx) => this.sortSpaces(cx));
     cx.spawn(async (cx) => {
@@ -260,9 +284,11 @@ export default class HerdrSessions extends View {
         const data = JSON.parse(r.stdout);
         this.sessions = data.sessions;
         this.accounts = data.accounts ?? this.accounts;
+        this.stopped = data.stopped ?? [];
         this.error = null;
         const all = terminals();
         this.shareOpen((s) => this.liveTerminal(s, all));
+        this.resumeStopped(cx);
       } catch (e) {
         this.error = String(e?.message ?? e);
       }
@@ -320,6 +346,46 @@ export default class HerdrSessions extends View {
     } catch {}
   }
 
+  // Resumes the stopped sessions (see TRIED) not tried in their shell yet, and says which came back.
+  resumeStopped(cx) {
+    if (this.resuming || checking()) return;
+    const gone = deletedKeys();
+    // claimed here, in one go, before anything is awaited
+    const todo = this.stopped.filter((s) => s.stopped && !gone.has(s.key) && claimTry(`${s.stopped.terminal}@${s.stopped.since}`));
+    if (!todo.length) return;
+    this.resuming = true;
+    cx.spawn(async (cx) => {
+      const back = [];
+      for (const s of todo) {
+        if (await this.resumeIn(s)) back.push(s.title || "(untitled)");
+      }
+      this.resuming = false;
+      if (back.length) {
+        notify({ title: back.length === 1 ? "Resumed a session in its tab" : `Resumed ${back.length} sessions in their tabs`,
+          body: `Their tabs had lost their programs (the PC or Herdr stopped).\n${back.slice(0, 6).join("\n")}${back.length > 6 ? `\n+${back.length - 6} more` : ""}` });
+      }
+      cx.notify();
+    });
+  }
+
+  // Pastes stopped session `s`'s resume command into the bare shell its tab was left with. False when
+  // its terminal is gone or runs something, or the shell has more than its prompt on its last line.
+  async resumeIn(s) {
+    const t = s.stopped?.terminal;
+    if (!t || !/pwsh|powershell/.test(s.stopped.shell ?? "pwsh")) return false;
+    if (!terminals().some((k) => k.address === t && k.state === "live") || agents().some((a) => a.address === t)) return false;
+    const a = this.action(s, this.owner(s), false, true);
+    if (!a.tab?.argv) return false;
+    try {
+      const screen = await hc(["read", t]);
+      if (screen.code !== 0 || !atPrompt(screen.stdout)) return false;
+      const sent = await hc(["send", t, shellLine(a.tab.folder, a.tab.argv)]);
+      return sent.code === 0;
+    } catch {
+      return false;
+    }
+  }
+
   // The live terminal still running this session, if any.
   liveTerminal(s, all) {
     return s.current ? all.find((k) => k.address === s.terminal && k.state === "live") : null;
@@ -372,6 +438,13 @@ export default class HerdrSessions extends View {
   // `account`: another account's name (the menu); `alone`: without its panes. A pane session
   // comes back with its main session, or beside it when that is open.
   open(s, cx, { account, alone } = {}) {
+    // its tab is still there with a bare shell: back in that tab (see TRIED), else just go there
+    if (!account && s.stopped && !this.liveTerminal(s, terminals())) {
+      return this.resumeIn(s).then((ok) => {
+        run("pane.focus", { terminal: s.stopped.terminal });
+        if (!ok) notify({ title: "Not resumed", body: "Its tab's shell has something on its prompt line, or runs a program. Clear it, then click again.", level: "warning" });
+      });
+    }
     const main = alone ? null : this.mainOf(s);
     if (main && !this.liveTerminal(s, terminals())) {
       const mainOpen = this.liveTerminal(main, terminals());
@@ -456,6 +529,7 @@ export default class HerdrSessions extends View {
   }
 
   render(cx) {
+    if (this.background) return div();
     const t = theme();
     const rail = narrow();
     const now = Date.now();
@@ -530,7 +604,7 @@ export default class HerdrSessions extends View {
         `${s.kind === "claude" ? "Claude" : "Codex"} · ${s.account}${s.opened_with && s.opened_with !== s.account ? ` (last opened with ${s.opened_with})` : ""}`,
         s.pane ? (s.beside_title ? `Added pane, beside «${s.beside_title}»` : "Added pane (not the session its tab was opened with)") : null,
         extra.length ? `Opens with the ${extra.length === 1 ? "pane" : `${extra.length} panes`} open beside it last time:\n${extra.map((x) => `  ◫ ${x.title || "(untitled)"}`).join("\n")}` : null,
-        k ? `Open in a Herdr tab: ${s.where || k.address}` : s.where ? `Was in: ${s.where}` : null,
+        k ? `Open in a Herdr tab: ${s.where || k.address}` : s.stopped ? `Its tab (${s.stopped.where || s.stopped.terminal}) lost its program when the PC or Herdr stopped: a click resumes it there` : s.where ? `Was in: ${s.where}` : null,
         extra.length ? "Right-click: open without them, another account, a copy, hide or delete" : "Right-click: another account, a copy, hide or delete",
       ].filter(Boolean).join("\n");
       const right = (el) => el.on_mouse_down("right", (_e, cx) => {

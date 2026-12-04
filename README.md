@@ -228,8 +228,10 @@ no settings changed.
 
   ![The usage bar and the tabs](docs/topbar.png)
 - **Tabs as inventory slots**, each with its member's pixel face and status. A tab you never named
-  shows a name of its own, `3 · my-repo`: the title of the session it resumed, else its repo or folder,
-  else its program (the tab itself isn't renamed; hover for where the name came from). A thin color bar
+  shows a name of its own, `3 · my-repo`: the title of the session open in it (or that it resumed), else
+  its repo or folder, else its program (the tab itself isn't renamed; hover for where the name came
+  from). A tab the + menu called `Claude Code` or `Codex` shows its session's title once it has one, on
+  the tab and in the party list. A thin color bar
   beside each tab's face marks its project, the same color for every tab in the same repo.
 - **The + menu** (`pixel-new-menu`) lists Claude Code and Codex once per account (`claude`, `claude2`,
   …) in the ★ order, each with why (`spend it first`, `most left`, …).
@@ -271,12 +273,18 @@ no settings changed.
   Opening such a Claude session, or such a Codex thread with another account, asks first: continue (and
   stop typing in the other place), or open a copy that leaves the original alone. Copies of these
   sessions made in Herdr tabs, and sessions made in another terminal and reopened in a tab, are listed
-  here too, with where they came from on hover.
+  here too, with where they came from on hover. When a session's transcript sits in several account
+  folders, the copy with the latest answer is the one opened.
 - **Herdr sessions**: the Claude and Codex sessions started new in Herdr tabs, with every account
   (`claude`, `claude2`, …, `codex`, `codex2`, …), so they don't get lost among the app's. It finds them
   under the tabs' processes every 30 seconds and keeps them after the tab closes. `All · Claude ·
   Codex` filters; a click goes to the session's tab, or resumes it in a new one with the account that
   made it; right-click for another account, a copy, or to hide or delete it.
+- **Survives a crash**: the list is written safely and copied once a day (`backup\`, 14 days), so a PC
+  that goes down mid-save doesn't empty it. If the PC or Herdr stopped while agents ran, a tab that
+  comes back with a bare shell gets its session resumed in it (only when its prompt line is empty),
+  and the list marks such sessions until then. `mods/herdr-sessions/recover.py` rebuilds lost entries
+  from the transcripts (`--dry-run` first).
 - **Panes come back with their tab**: a session in a pane you split beside a tab's first session is
   folded into that session's row, which counts them (`◫ +2`). Clicking the row reopens the tab with
   those panes beside it, each with its own account and folder: the ones still open when you last left
@@ -687,6 +695,8 @@ in `LICENSES/`.
 - **데스크톱 앱에서도 이어 하기:** 기본 `claude` 계정으로 Herdr에서 이어 열거나 새로 연 세션은
   Remote Control로 시작해서 Claude 데스크톱 앱 목록에도 떠요.
 - **세션 찾기:** `Ctrl+Shift+S`로 모든 세션을 제목·폴더·스페이스 이름으로 검색해요.
+- **갑자기 꺼져도:** Herdr 세션 목록은 안전하게 저장하고 하루 한 번 복사본을 남겨요. PC나 Herdr가
+  멈췄다 돌아와 탭에 빈 셸만 남으면, 입력 줄이 비어 있을 때 그 탭에서 세션을 다시 이어 줘요.
 - **사용량과 계정 표시:** 위쪽 막대에 계정별 사용량이 보이고, 창마다 어떤 계정과 모델로 돌고 있는지
   표시돼요. 카드의 HP는 5시간 한도, MP는 주간 한도에서 남은 양이에요. 사용량은 Claude Code(`claude`
   실행 후 로그인)와 Codex(앱 또는 CLI)의 로그인으로 읽어요. 막대에 `No logins found`나

@@ -325,6 +325,34 @@ export function cleanText(value, max = 80) {
   return s === "" ? null : [...s].slice(0, max).join("");
 }
 
+// A tab name nobody chose: what the + menu (pixel-new-menu) calls a new agent's tab, or a shell's.
+const PLACEHOLDER = /^(?:claude(?: code)?|codex|terminal|shell|pwsh|powershell|windows powershell|cmd)$/i;
+export const placeholderName = (name) => PLACEHOLDER.test(String(name ?? "").trim());
+
+// The title of the session now open in each terminal, from the Herdr session list's cache (herdr-sessions'
+// herdr-list.json: its sessions marked current; the latest seen if a terminal has two). -> { address: title }
+export function liveTitles(list) {
+  const out = {}, seen = {};
+  for (const s of Array.isArray(list?.sessions) ? list.sessions : []) {
+    if (!s?.current || typeof s.terminal !== "string" || typeof s.title !== "string") continue;
+    const title = cleanText(s.title.replace(/\s+/g, " "), 60); // a line break is a space
+    if (!title || placeholderName(title)) continue;
+    const at = Number(s.last_seen) || 0;
+    if (s.terminal in seen && seen[s.terminal] >= at) continue;
+    out[s.terminal] = title;
+    seen[s.terminal] = at;
+  }
+  return out;
+}
+
+// What to call a tab or a party member: the tab's own name, unless it's just its number or a placeholder
+// ("Claude Code") and its session has a title. -> { text, session } (session: the text is the session's title)
+export function shownName(tabName, title) {
+  const n = String(tabName ?? "").trim();
+  if (title && (!n || /^\d+$/.test(n) || placeholderName(n))) return { text: title, session: true };
+  return { text: n, session: false };
+}
+
 // One account in usage.json → what's left of HP (the short window, e.g. 5h) and MP (weekly, else the longest).
 export function gauges(acc, now) {
   const ws = (acc?.windows ?? []).map((w) => (acc.stale && w.resets != null && w.resets <= now ? { ...w, used: null } : w));

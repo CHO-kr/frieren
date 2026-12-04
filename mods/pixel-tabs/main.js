@@ -1,17 +1,18 @@
 // Pixel tab bar: each tab is an inventory slot with its party member's pixel face (same picks as pixel-party) and status;
 // on the right, the + menu, the Files / Changes panel buttons and the Windows window buttons. Based on journey-tabs.
 // A tab nobody named shows "6 · <name>" in a dimmer color: its resumed agent session's title, else its first pane's repo
-// or folder, else its program (names.js; the tab itself keeps its number). A colored bar on the left marks its project
-// (the repo root or folder of its first pane), the same color for the same project.
+// or folder, else its program (names.js; the tab itself keeps its number). A tab the + menu called "Claude Code" or
+// "Codex" shows its session's title once it has one (the Herdr session list's herdr-list.json); the tab keeps its name.
+// A colored bar on the left marks its project (the repo root or folder of its first pane), the same color for the same project.
 // The + menu is pixel-new-menu (accounts listed, the one with the most usage left first).
 // Tabs that don't fit go behind a "+N" button at the strip's end (the shown tab always stays in sight); it opens this
 // mod as a popup listing them (props {overflow: {tabs}}), a click selects one.
-// Reads: the session caches (claude-list.json, codex-list.json) once a minute; `git rev-parse --show-toplevel` once per
+// Reads: the session caches (claude-list.json, codex-list.json, herdr-list.json) once a minute; `git rev-parse --show-toplevel` once per
 // first-pane folder (again after 10 minutes).
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, spaces, panes, terminals, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, appHome, home, readTextFile, exec, checking } from "herdr";
-import { character, facePath, entriesFor, settle, alpha, mix } from "./lib.js";
+import { character, facePath, entriesFor, settle, alpha, mix, liveTitles, shownName } from "./lib.js";
 import { isUnnamed, tabFacts, projectColor, unnamedTip } from "./names.js";
 
 const JOBS_FILE = `${appHome()}/mods/journey-party/jobs.json`;
@@ -54,25 +55,29 @@ export default class PixelTabs extends View {
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     this.claude = [];
     this.codex = [];
+    this.titles = {}; // address -> the title of the session open there
     this.roots = {}; // JSON [machine, cwd] -> { root: repo root | null (no repo), at }
     this.asking = new Set();
     this.loadSessions(cx);
     cx.timer.every(60000, (cx) => this.loadSessions(cx));
   }
 
-  // The session panels' caches: the titles of resumed sessions.
+  // The session panels' caches: the titles of resumed sessions, and of the sessions open in each terminal.
   loadSessions(cx) {
     cx.spawn(async (cx) => {
-      const [c, x] = await Promise.all([
+      const [c, x, h] = await Promise.all([
         readTextFile(`${DATA()}/claude-list.json`).catch(() => null),
         readTextFile(`${DATA()}/codex-list.json`).catch(() => null),
+        readTextFile(`${DATA()}/herdr-list.json`).catch(() => null),
       ]);
-      if (c === this.claudeText && x === this.codexText) return;
+      if (c === this.claudeText && x === this.codexText && h === this.herdrText) return;
       this.claudeText = c;
       this.codexText = x;
-      const claude = parse(c)?.sessions, codex = parse(x)?.threads;
+      this.herdrText = h;
+      const claude = parse(c)?.sessions, codex = parse(x)?.threads, herdr = parse(h);
       if (Array.isArray(claude)) this.claude = claude;
       if (Array.isArray(codex)) this.codex = codex;
+      if (herdr) this.titles = liveTitles(herdr);
       cx.notify();
     });
   }
@@ -150,7 +155,7 @@ export default class PixelTabs extends View {
     const machine = space?.machine ?? null;
     const factsOf = (c) => tabFacts(ps.filter((p) => p.tab === c.id), {
       argvOf: (a) => argvs.get(a), rootOf: (cwd) => this.rootOf(machine, cwd, cx),
-      claude: this.claude, codex: this.codex, home: machine ? null : home(), machine,
+      claude: this.claude, codex: this.codex, home: machine ? null : home(), machine, titles: this.titles,
     });
     const stored = shared("journey.party") ?? {};
     const picks = settle(stored, entriesFor(sp, list), this.jobs);
@@ -164,12 +169,15 @@ export default class PixelTabs extends View {
       const facts = factsOf(c);
       // Nobody named it: its number, then a name it's shown under (never given to the tab).
       const derived = isUnnamed(c) ? facts.name : null;
-      const name = derived ? `${c.index} · ${derived.text}` : /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
+      // Named by the + menu only ("Claude Code", "Codex"): its session's title once it has one (never given to the tab).
+      const titled = !derived && facts.name?.source === "session" && shownName(c.name, facts.name.text).session ? facts.name.text : null;
+      const name = derived ? `${c.index} · ${derived.text}` : titled ?? (/^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name);
       const ch = character(picks[`tab:${c.id}`]);
       const mark = facts.project ? projectColor(facts.project.key, t) : null;
       const tip = [
         ch ? `${name} · ${ch.name} (${ch.role})` : name,
         derived ? unnamedTip(derived.source) : null,
+        titled ? `Tab "${c.name}": name shown from the agent session` : null,
         facts.project?.name ? `Project: ${facts.project.name}` : null,
       ].filter(Boolean).join("\n");
       return { program, derived, name, ch, mark, tip };

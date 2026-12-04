@@ -1,6 +1,7 @@
 // node names.test.mjs: checks names.js with panes / terminals / session caches shaped like Herdr's and this PC's.
 import assert from "node:assert/strict";
 import { isUnnamed, slashes, baseName, projectKey, hash, projectPalette, projectColor, sessionTitle, tabFacts, unnamedTip } from "./names.js";
+import { liveTitles, shownName, placeholderName } from "./lib.js";
 
 let failures = 0;
 const test = (name, fn) => {
@@ -96,6 +97,43 @@ test("tab facts: session, then repo, then folder, then program", () => {
 
   assert.deepEqual(tabFacts([], opts), { name: null, project: null });
   assert.equal(unnamedTip("repo"), "Unnamed tab: name shown from the repo");
+
+  // the session open in a terminal (herdr-list.json) wins over the resumed one and over the folder
+  const titles = { t1: "Rename the party rows", t3: "Check the release notes" };
+  assert.deepEqual(tabFacts([pane("t1", "C:\\Users\\me\\x")], { ...opts, titles }).name, { text: "Rename the party rows", source: "session" });
+  assert.deepEqual(tabFacts([pane("t3", "C:\\Users\\me\\Downloads")], { ...opts, titles }).name, { text: "Check the release notes", source: "session" });
+  assert.deepEqual(tabFacts([pane("t1", "C:\\Users\\me\\x")], { ...opts, titles: {} }).name, { text: "Fix the login bug", source: "session" });
+});
+
+test("live titles from the Herdr session list", () => {
+  const list = { sessions: [
+    { terminal: "t1", current: true, title: "Rename\nthe party rows", last_seen: 5 },
+    { terminal: "t2", current: false, title: "An old session", last_seen: 9 },
+    { terminal: "t3", current: true, title: "Older one", last_seen: 1 },
+    { terminal: "t3", current: true, title: "Newer one", last_seen: 7 },
+    { terminal: "t4", current: true, title: "Claude Code", last_seen: 3 },
+    { terminal: "t5", current: true, title: "   ", last_seen: 3 },
+    { terminal: null, current: true, title: "No terminal" },
+    { terminal: "t6", current: true, title: "x".repeat(80) },
+  ] };
+  const got = liveTitles(list);
+  assert.deepEqual(Object.keys(got).sort(), ["t1", "t3", "t6"]);
+  assert.equal(got.t1, "Rename the party rows");
+  assert.equal(got.t3, "Newer one");
+  assert.equal([...got.t6].length, 60);
+  assert.deepEqual(liveTitles(null), {});
+  assert.deepEqual(liveTitles({ sessions: "nope" }), {});
+});
+
+test("shown names: placeholders and numbers give way to the session's title", () => {
+  for (const n of ["Claude Code", "claude code", "Codex", " Claude ", "Terminal", "pwsh", "3", ""]) {
+    assert.deepEqual(shownName(n, "Fix the login bug"), { text: "Fix the login bug", session: true }, n);
+  }
+  assert.deepEqual(shownName("Quest log · claude2", "Fix the login bug"), { text: "Quest log · claude2", session: false });
+  assert.deepEqual(shownName("Claude Code Notes", "Fix the login bug"), { text: "Claude Code Notes", session: false });
+  assert.deepEqual(shownName("Claude Code", null), { text: "Claude Code", session: false });
+  assert.equal(placeholderName("Codex"), true);
+  assert.equal(placeholderName("Codex review"), false);
 });
 
 if (failures) {

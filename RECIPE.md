@@ -14,8 +14,7 @@ the sessions started in Herdr tabs (click to resume, right-click to switch accou
 optional `spaces.json` the lists follow your Herdr spaces: each session is sorted into a space by its
 words and folder, the lists show the shown space's sessions, and a session opens in its own space.
 Sessions continued or started with the main `claude` account run with Remote Control, so the Claude
-desktop app lists them too. Both show each account's plan usage and say which account and model each
-pane runs on. UI text is English.
+desktop app lists them too. UI text is English.
 
 This file describes Frieren Journey first. [Frieren Pixel](#frieren-pixel) at the end is built on top
 of it and lists only what differs.
@@ -237,7 +236,8 @@ hidden, 1px `border`)], `status` block (`workspace-status`, 28px)]. Root also se
 - `claude-sessions` (`main.js`, `list.ps1`, `refresh.svg`): `list.ps1` (Windows PowerShell) reads the
   Claude desktop app's `%LOCALAPPDATA%\Claude-Data\claude_*\claude-code-sessions\*\*\local_*.json`
   (cached by size and time in `%LOCALAPPDATA%\herdr-claude-sessions\cache.json`). It finds transcripts in
-  `~/.claude/projects/*/*.jsonl`, marks sessions the desktop app runs (from `claude.exe` command lines),
+  every account's `projects/*/*.jsonl` and, of several copies, opens the one with the latest Claude answer,
+  then the biggest (tails cached in `transcripts.json`; that answer can also be the last activity), marks sessions the desktop app runs (from `claude.exe` command lines),
   adds pairs from `links.json` and the Claude rows of `derived.json` (written by `herdr-sessions`:
   sessions forked in a Herdr tab from these, or made outside Herdr and reopened in a tab; `origin:
   "derived"`, `how`, `parent`, `account`, `terminal`, `current`), lists accounts with their email and
@@ -266,7 +266,13 @@ hidden, 1px `border`)], `status` block (`workspace-status`, 28px)]. Root also se
   the tab's program: `derived.json`, how `outside`). Prints `{accounts, sessions}` and saves
   `herdr-list.json`. Rows: kind, account, title (Claude: custom or AI title from the transcript; Codex:
   the thread's name), cwd, last activity. Shared `sessions.request.herdr`, `sessions.hidden.herdr`.
-  It never writes to Claude's or Codex's own files. Resuming with the main `claude` account adds
+  It never writes to Claude's or Codex's own files. Saves are fsynced, with a daily copy in `backup\`
+  (14 days); an unreadable registry is set aside and the newest copy used; a busy one or a second run
+  (`herdr-made.lock`) saves nothing; unreadable folders or databases, or over 10 at once, drop nothing.
+  `recover.py` rebuilds lost entries from transcripts into `herdr-made.import.json` for the next run. A tab
+  left with a bare shell (started after its session was last seen) lists that session under `stopped`;
+  the panel pastes its resume line there with `hc send`, once per shell (`sessions.resumed`), only at an
+  empty `PS …>` prompt. The 0px `sessions-resume` block does only that. Resuming with the main `claude` account adds
   `--remote-control <title>` (a copy: `<title> (copy)`), so the Claude desktop app lists it.
   **Panes**: an open session whose terminal isn't its tab's oldest (`created_ms`) gets `pane` and
   `beside` (the oldest terminal's session); older entries get it once from their tab (base-36 terminal
@@ -282,9 +288,8 @@ hidden, 1px `border`)], `status` block (`workspace-status`, 28px)]. Root also se
   the file it prints no spaces and nothing is sorted). For every session in the three saved lists it
   counts each space's `words` (a case-insensitive regex) in the conversation (Claude: `user` and
   `assistant` text blocks, not `tool_result`; Codex: `response_item` messages, skipping what Codex adds
-  itself: user messages that start with a tag such as `<environment_context>`, `<recommended_plugins>`,
-  `<skill>` or `<heartbeat>`, except `<send_user_message_question_reply`, `<realtime_delegation`,
-  `<codex_delegation` and `<hc `, plus `# AGENTS.md` and `# In app browser:`) plus 10× in the title,
+  itself: user messages that start with a tag (`<environment_context>`, `<skill>`, …; not `<hc ` or
+  delegation replies), `# AGENTS.md` or `# In app browser:`) plus 10× in the title,
   times the space's `weight`. Transcripts are read a line at a time and only lines that look like
   messages are parsed (one can be gigabytes). Codex's transcript path comes from `state_5.sqlite`
   (`threads.rollout_path`); when it's gone, `<path>.zst` (Codex compresses older ones) is read with the
@@ -304,8 +309,7 @@ hidden, 1px `border`)], `status` block (`workspace-status`, 28px)]. Root also se
   **Space** group: one row per space (`about` as the note; the current one says `Here now · your pick`
   or `Here now · sorted by its words` and does nothing), plus `Sort by its words` after a pick (its note
   says where the words would put it). Each draw works out a session's terminal, date group and space
-  once (a `Map` per draw); asking again in every filter takes a few hundred sessions past the time Herdr
-  gives a draw.
+  once (a `Map` per draw), or a few hundred sessions overrun a draw's time.
 - `session-menu` (`main.js`, `bridge.py`): draws the popup menu (`props.menu`) and the confirm dialog
   (`props.confirm`). Actions are data: `tab` (with the session `key`, opened in its space), `assign`
   (`{key, space}`: sets or, with `null`, removes the pick in shared `sessions.space.assign`), `focus`,
@@ -381,8 +385,8 @@ at the same paths if you like.
 ## Watch out
 
 - **Windows only**: `msvcrt`, `ctypes.windll`, PowerShell, `.cmd` wrappers, `%LOCALAPPDATA%` paths.
-- **What it touches**: these mods run programs (`python`, `powershell`, `codex.exe app-server`, `hc`,
-  `explorer`, `git`) and read files outside their folder (Claude and Codex homes, the desktop apps' data,
+- **What it touches**: these mods run programs (`python`, `powershell`, `codex app-server`, `hc`,
+  `explorer`, `git`; `herdr-sessions` pastes a resume line into a tab left with a bare shell) and read files outside their folder (Claude and Codex homes, the desktop apps' data,
   credentials). They reach the network: `usage.py` sends each Claude account's OAuth access token to
   `api.anthropic.com` (usage and profile only; never printed, stored or refreshed), and the Codex
   app-server talks to OpenAI. They write to `%LOCALAPPDATA%\herdr-sessions`,
@@ -393,8 +397,8 @@ at the same paths if you like.
   Herdr (this lock is then the tab's own).
 - Spending a Codex reset pass can't be undone. Keep it behind the confirm dialog, and never spend one
   while testing (`reset.py --dry-run` lists them).
-- The Claude usage endpoint is shared with Claude Code itself and answers 429 when polled often. Honor
-  `Retry-After` (kept as `retry_at`) instead of retrying, or the account stays limited longer.
+- The Claude usage endpoint (Claude Code reads it too) answers 429 when polled often: honor
+  `Retry-After` (`retry_at`), or the account stays limited longer.
 - Translucency: only `terminal_opacity` makes terminals see-through (the theme's `background` alpha
   doesn't). Overlay and dialog frames are painted in the theme's `background`, so it needs alpha (`b3`)
   for see-through dialogs. Leave node backgrounds unset so only one translucent layer paints. Mods that
@@ -409,8 +413,7 @@ at the same paths if you like.
   `workspace.panels` is `[]`. This layout keeps Herdr's Files/Changes in `panel` and puts results in its
   own `results` block, so neither breaks the other.
 - The `usage` block is a fixed 818px, sized for 2 Claude and 5 Codex accounts. Set its `px` to fit
-  yours (78px per Claude chip, 104px per Codex chip, 2px gaps, 12px between groups, about 90px for
-  the button, 20px padding).
+  yours (chips 78px Claude, 104px Codex, 2px apart, 12px between groups; button ~90px, padding 20px).
 - `list.py` has a hard-coded model preference list (strongest first) for picking `best`. Update it when
   the model lineup changes.
 - Sessions resumed by another Claude account resume by transcript path. Sessions created by a
@@ -488,7 +491,9 @@ and run `mods/pane-account/who.py`, so the journey mods must be installed too.
 (min 64, max 480, gap 8): `brand` (`pixel-chrome`, 52px), `spaces` (`pixel-spaces`, weight 0.6),
 `agents` (`pixel-party`, weight 2), `herdr-sessions`, `claude-sessions`, `codex-sessions` (0.9 each, min 120), `sidebar-footer`
 (`pixel-chrome` props `{footer: true}`, 64px). `topbar` row 56px, gap 8: `usage` (`usage-gauge` props
-`{font: "Galmuri9", size: 10}`, weight 1), `tabs` (`pixel-tabs`, weight 1.3), `smart-paste` (0px). Both
+`{font: "Galmuri9", size: 10}`, weight 1), `tabs-row` (row, weight 1.3, gap 0: `tabs` (`pixel-tabs`), then the 0px
+`smart-paste`, `chronicle` and `sessions-resume` (`herdr-sessions` props `{background: true}`), so their gaps
+don't pull the tabs' right edge in from the stage's). Both
 are weighted, not fixed: a fixed usage width pushed the window buttons out of a non-maximized window
 (Herdr ignores `min` on weighted items and hands nothing back from a `max`, so the mods shrink instead,
 see below). Under the top bar, `stage` (`pixel-pane` props `{stage: true}`, 80px). `main` pane:
@@ -552,11 +557,10 @@ an outline (white damage, gold crits, red hurt, green heals; 4 rises of 2 rows, 
 (`MISS`, `BLOCK`, `CRIT!`, `WEAK!`, `KO!`, `COMBO!`, `ATK UP`, `RALLY!`, `FOUND!`, `COUNTER`, `HELP!`,
 `MIMIC!`, `BOOM!`, `FORGED!`, `TACTICS`), the HP bar (11 fills), each monster's shot and hit (fire,
 goo, wisp, ice, thorn, coin, water, rock), smoke, scan reticle, rune circle, light pillar, heal motes,
-block spark, summoning circle, sparkles, and the work kinds' things: anvil (3), forged blade (2), banner
-(2), aura (3), potion (2), meteor (2), blast (3), footprints, magnifying glass (2), thought bubbles
-(`?`, `!`, `…`, a note), map scroll (3, unrolling), ground arrow (2), hourglass (3), grimoire (2),
-shooting star (3), blooming flowers (4), butterfly (2), fishing rod (4, the last a bite) and training
-dummy (2). Props: a campfire, embers, a cooking pot with steam, a tent, a closed and an open chest, a
+block spark, summoning circle, sparkles, and the work kinds' things: anvil, forged blade, banner, aura,
+potion, meteor, blast, footprints, magnifying glass, thought bubbles (`?`, `!`, `…`, a note), map scroll
+(unrolling), ground arrow, hourglass, grimoire, shooting star, blooming flowers, butterfly, fishing rod
+(the last frame a bite) and training dummy. Props: a campfire, embers, a cooking pot with steam, a tent, a closed and an open chest, a
 bedroll, a signpost, a backpack, a sparkling treasure and the gold ring. The code points, widths, the
 monsters' shapes (top, middle, mouth) and each character's attack tip are generated into
 `mods/pixel-pane/stage.js`.
@@ -663,9 +667,10 @@ loaded family in memory, so a rebuild needs a new `FONT_VERSION` (in `anim.py` a
   "popup", width: 250, height: 560})`), Files / Changes buttons and the window buttons. The Files /
   Changes buttons shrink to their icons (min 38px, label truncated, tooltip) before anything pushes the
   window buttons out. A tab nobody named (`named` false) shows `<number> · <name>`: the title of the
-  session its agent resumed (the resume id in its launch argv, looked up in the session panels'
-  caches), else its first pane's repo root name, else its
-  folder (`~` for home), else its program; the tooltip says which. Left of the face a 4×30px bar in its
+  session open in it (`herdr-list.json`, `lib.js` `liveTitles`) or that its agent resumed (the resume id
+  in its launch argv, looked up in the session panels' caches), else its first pane's repo root name, else its
+  folder (`~` for home), else its program; the tooltip says which. A tab the + menu named (`Claude Code`,
+  `Codex`) shows its session's title too (`shownName`; party rows as well). Left of the face a 4×30px bar in its
   project's color (a hash of the repo root or folder into eight colors mixed from the theme's palette).
   Tabs that don't fit (widths from `on_size_change`) go behind a 58px `+N` slot at the strip's end; the
   active tab always stays. It opens `pixel-tabs` itself as a popup (`props.overflow.tabs`, a fixed-height

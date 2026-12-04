@@ -1,7 +1,7 @@
 // pixel-tabs' own helpers, pure (no herdr / gpui-kit calls), tested by `node names.test.mjs`. lib.js is a copy shared
 // with pixel-party and pixel-pane, so what only the tab bar needs lives here.
-//   - a name for a tab nobody named (TabInfo.named false, its name is its number): the title of the agent session it
-//     resumed, else its first pane's repo or folder, else its program. The tab itself is never renamed.
+//   - a name for a tab nobody named (TabInfo.named false, its name is its number): the title of the agent session open
+//     in it (or that it resumed), else its first pane's repo or folder, else its program. The tab itself is never renamed.
 //   - a color mark per project (the repo root, else the folder, of the tab's first pane): a hash into eight colors made
 //     from theme() (its terminal palette, touched with the scene's foreground).
 import { launched, cleanText, mix } from "./lib.js";
@@ -66,8 +66,9 @@ export function sessionTitle(argv, app, claude, codex) {
 }
 
 // What a tab is about. qs: its panes() in order. argvOf(address) -> argv; rootOf(cwd) -> the repo root, null (no repo)
-// or undefined (not known yet: the folder stands in). -> { name: { text, source } | null, project: { key, name, repo } | null }
-export function tabFacts(qs, { argvOf, rootOf, claude, codex, home, machine } = {}) {
+// or undefined (not known yet: the folder stands in); titles: { address: the title of the session open there }
+// (lib.js liveTitles), which wins over the resumed one. -> { name: { text, source } | null, project: { key, name, repo } | null }
+export function tabFacts(qs, { argvOf, rootOf, claude, codex, home, machine, titles } = {}) {
   const list = qs ?? [];
   const first = list.find((q) => q?.terminal && q.cwd) ?? list.find((q) => q?.cwd) ?? null;
   let project = null;
@@ -79,7 +80,7 @@ export function tabFacts(qs, { argvOf, rootOf, claude, codex, home, machine } = 
   let session = null;
   for (const q of list) {
     if (!q?.terminal) continue;
-    session = sessionTitle(argvOf?.(q.terminal), q.app ?? q.program?.key, claude, codex);
+    session = titles?.[q.terminal] ?? sessionTitle(argvOf?.(q.terminal), q.app ?? q.program?.key, claude, codex);
     if (session) break;
   }
   const lead = list.find((q) => q?.program?.agent) ?? list[0];

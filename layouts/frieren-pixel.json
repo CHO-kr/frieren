@@ -111,16 +111,26 @@
               "background": { "gradient": ["#22307cf2", "#0e1546f2"], "angle": 180 }
             },
             {
-              "id": "tabs",
-              "type": "block",
-              "content": { "mod": "pixel-tabs" },
+              "id": "tabs-row",
+              "type": "row",
               "size": { "weight": 1.3 },
-              "window_drag": true,
-              "border": { "width": 2, "color": "#efe6c8" },
-              "background": { "gradient": ["#22307cf2", "#0e1546f2"], "angle": 180 }
-            },
-            { "id": "smart-paste", "type": "block", "content": { "mod": "smart-paste" }, "size": { "px": 0 } },
-            { "id": "chronicle", "type": "block", "content": { "mod": "pixel-chronicle" }, "size": { "px": 0 } }
+              "gap": 0,
+              "resizable": false,
+              "children": [
+                {
+                  "id": "tabs",
+                  "type": "block",
+                  "content": { "mod": "pixel-tabs" },
+                  "size": { "weight": 1 },
+                  "window_drag": true,
+                  "border": { "width": 2, "color": "#efe6c8" },
+                  "background": { "gradient": ["#22307cf2", "#0e1546f2"], "angle": 180 }
+                },
+                { "id": "smart-paste", "type": "block", "content": { "mod": "smart-paste" }, "size": { "px": 0 } },
+                { "id": "chronicle", "type": "block", "content": { "mod": "pixel-chronicle" }, "size": { "px": 0 } },
+                { "id": "sessions-resume", "type": "block", "content": { "mod": "herdr-sessions", "props": { "background": true } }, "size": { "px": 0 } }
+              ]
+            }
           ]
         },
         {

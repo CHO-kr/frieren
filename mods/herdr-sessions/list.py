@@ -8,7 +8,10 @@
 #                  on its shared daemon, the daemon holds the lock instead, and the thread is
 #                  matched to the tab by folder and the title Codex gives the tab.
 # What it finds is kept in %LOCALAPPDATA%\herdr-sessions\herdr-made.json, so a session stays
-# listed after its tab is closed. Nothing here writes to Claude's or Codex's own files.
+# listed after its tab is closed (copies in backup\, see load_registry). Nothing here writes to
+# Claude's or Codex's own files.
+# A tab whose terminal was lost (the PC or the core went down) gets a bare shell from the core; the
+# session it ran is listed under "stopped", and herdr-sessions resumes it there.
 #
 # Where a session belongs (its "root", decided once):
 #   desktop  the Claude or Codex desktop app made it, or it was forked from one of theirs
@@ -246,6 +249,8 @@ def claude_facts(path):
 
 
 def codex_threads(home, ids):
+    """The threads asked for, by id; None when the database couldn't be read (nothing is known then,
+    so nothing is dropped)."""
     if not ids:
         return {}
     try:
@@ -257,7 +262,7 @@ def codex_threads(home, ids):
                 from threads where id in ({marks})""", list(ids)).fetchall()
         con.close()
     except sqlite3.Error:
-        return {}
+        return None
     out = {}
     for (tid, name, title, preview, cwd, recency, updated, model, effort, approval, sandbox, archived, source, tsource, rollout, originator, created) in rows:
         try:
@@ -394,34 +399,151 @@ def with_panes(rows):
 
 # ---------- the registry ---------------------------------------------------------------------
 
+# The registry was lost once (2026-11-28): the PC went down right after a save, the file came back
+# unreadable, and the next run started from nothing and saved that. So a save reaches the disk before
+# it replaces the file, a copy is kept every 10 minutes (one per day, the last 14 days), and a file
+# that can't be read is put aside and the newest copy used. A file that can't be opened right now
+# (another run, a scanner) is left as it is: the run stops without saving.
+BACKUPS = os.path.join(STORE, "backup")
+BACKUP_EVERY = 600_000
+BACKUP_DAYS = 14
+# Sessions recovered from transcripts and the Codex databases (recover.py), merged in by the next run.
+IMPORTS = os.path.join(STORE, "herdr-made.import.json")
+
+
+class Busy(Exception):
+    """The registry exists but can't be opened now."""
+
+
+def valid(data):
+    return isinstance(data, dict) and isinstance(data.get("sessions"), dict)
+
+
 def load_registry():
-    try:
-        with open(REGISTRY, encoding="utf-8") as f:
-            data = json.load(f)
-        return data.get("sessions", {}) if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    raw = None
+    for _ in range(10):
+        try:
+            with open(REGISTRY, "rb") as f:
+                raw = f.read()
+            break
+        except FileNotFoundError:
+            break
+        except OSError:
+            time.sleep(0.2)
+    else:
+        raise Busy(REGISTRY)
+    if raw is not None:
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            if valid(data):
+                return data["sessions"]
+        except (UnicodeDecodeError, ValueError):
+            pass
+        os.makedirs(BACKUPS, exist_ok=True)
+        with open(os.path.join(BACKUPS, f"damaged-{NOW}.json"), "wb") as f:
+            f.write(raw)
+    # missing or damaged: the newest copy that reads
+    for path in sorted(glob.glob(os.path.join(BACKUPS, "herdr-made-*.json")), reverse=True):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if valid(data):
+                sys.stderr.write(f"herdr-made.json unreadable or missing: using {os.path.basename(path)}\n")
+                return data["sessions"]
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
+def write_durable(path, text):
+    """Replace `path` only once the new text is on the disk."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
 def save_registry(sessions):
     os.makedirs(STORE, exist_ok=True)
-    tmp = REGISTRY + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"version": 1, "sessions": sessions}, f, ensure_ascii=False)
-    os.replace(tmp, REGISTRY)
+    text = json.dumps({"version": 1, "sessions": sessions}, ensure_ascii=False)
+    write_durable(REGISTRY, text)
+    if not sessions:
+        return
+    os.makedirs(BACKUPS, exist_ok=True)
+    today = os.path.join(BACKUPS, f"herdr-made-{datetime.now():%Y-%m-%d}.json")
+    try:
+        fresh = NOW - os.path.getmtime(today) * 1000 < BACKUP_EVERY
+    except OSError:
+        fresh = False
+    if not fresh:
+        write_durable(today, text)
+        for old in sorted(glob.glob(os.path.join(BACKUPS, "herdr-made-*.json")))[:-BACKUP_DAYS]:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+
+
+def merge_imports(reg):
+    """Adds the sessions recover.py found that the registry doesn't have. True when there was a
+    file: it is removed once the registry is saved."""
+    try:
+        with open(IMPORTS, encoding="utf-8") as f:
+            found = json.load(f).get("sessions", {})
+    except (OSError, ValueError, AttributeError):
+        return False
+    for key, e in found.items():
+        if key not in reg and isinstance(e, dict) and e.get("kind") in ("claude", "codex") and e.get("id"):
+            reg[key] = e
+    return True
+
+
+class RunLock:
+    """One run at a time: two runs that overlap would each save what they loaded."""
+
+    def __enter__(self):
+        os.makedirs(STORE, exist_ok=True)
+        self.f = open(os.path.join(STORE, "herdr-made.lock"), "a+b")
+        for _ in range(100):
+            try:
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+                return self
+            except OSError:
+                time.sleep(0.1)
+        self.f.close()
+        raise Busy("another list.py run")
+
+    def __exit__(self, *_):
+        try:
+            self.f.seek(0)
+            msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        self.f.close()
 
 
 def main():
     claudes, codexes = claude_accounts(), codex_accounts()
     reg = load_registry()
+    imported = merge_imports(reg)
     current = set()
+    bare = {}  # address -> (terminal, when its shell started): a Herdr terminal with no agent running
     terms = herdr_terminals()
     if terms:
         procs = processes()
         under = {}  # pid -> terminal info
         for t in terms:
-            for pid in descendants(t.get("pid") or 0, procs):
+            root = t.get("pid") or 0
+            kids = descendants(root, procs)
+            for pid in kids:
                 under[pid] = t
+            # only its shell in front, and no Claude or Codex under it
+            if root and (t.get("foreground") or {}).get("pid") == root \
+                    and not any(procs.get(pid, (0, ""))[1] in ("claude.exe", "codex.exe") for pid in kids):
+                bare[t["address"]] = (t, started_ms(root))
 
         # One entry per session or thread, whichever account opens it; the first one owns it.
         def note(key, base, t):
@@ -483,7 +605,7 @@ def main():
             rest = {addr: v for addr, v in tuis.items() if addr not in claimed}
             pairs = []
             for name, (a, ids) in by_daemon.items() if rest else ():
-                for tid, th in codex_threads(a["home"], ids).items():
+                for tid, th in (codex_threads(a["home"], ids) or {}).items():
                     if th["archived"] or f"codex:{tid}" in current:
                         continue
                     before = reg.get(f"codex:{tid}") or {}
@@ -512,6 +634,22 @@ def main():
                 used.add(addr)
         pane_roles(terms, reg, current)
     backfill_panes(terms, reg)
+
+    # A session whose tab is still there with only a shell in it, a shell that started after the
+    # session was last seen: its terminal was lost (the PC or the core went down) and the core gave it
+    # a new shell in its place (same address). herdr-sessions types the resume command there.
+    latest = {}  # address -> (key, last seen) of the last session seen in it
+    for key, e in reg.items():
+        addr, seen = e.get("terminal"), e.get("last_seen") or 0
+        if addr in bare and key not in current and seen > latest.get(addr, (None, 0))[1]:
+            latest[addr] = (key, seen)
+    stopped = {}
+    for addr, (key, seen) in latest.items():
+        t, since = bare[addr]
+        if since and since > seen:
+            labels = t.get("labels") or {}
+            stopped[key] = {"terminal": addr, "since": since, "tab": labels.get("herdr.tab"), "where": labels.get("where") or "",
+                            "shell": os.path.basename(((t.get("foreground") or {}).get("argv") or [""])[0]).lower()}
 
     # Facts for the list: titles, folders, last activity, how to resume.
     cl = {a["name"]: a for a in claudes}
@@ -557,7 +695,7 @@ def main():
         p = reg.get(key) or {}
         return (p.get("facts") or {}).get("title") or p.get("title") or panel_titles.get(key) or p.get("term_title") or ""
 
-    out, derived, drop = [], [], []
+    out, derived, drop, lost = [], [], [], []
     for key, e in reg.items():
         row = {"key": key, "kind": e.get("kind"), "account": e.get("account"), "id": e.get("id"),
                "terminal": e.get("terminal"), "where": e.get("where"), "current": key in current,
@@ -569,7 +707,10 @@ def main():
                 path = transcript(e["id"], e.get("account"))
                 e["path"] = path
             if not path:
-                if key not in current and NOW - (e.get("last_seen") or 0) > 3600_000:
+                # gone for an hour, and its account's folder is there to say so
+                acct = cl.get(e.get("account"))
+                if key not in current and NOW - (e.get("last_seen") or 0) > 3600_000 \
+                        and acct and os.path.isdir(os.path.join(acct["config"], "projects")):
                     drop.append(key)
                 continue
             st = os.stat(path)
@@ -599,9 +740,11 @@ def main():
             row.update({"title": f.get("title") or e.get("term_title") or f.get("first") or "", "cwd": e.get("cwd"),
                         "path": path, "perm": f.get("perm"), "last": int(st.st_mtime * 1000)})
         else:
-            th = threads.get(e["account"], {}).get(e["id"])
+            known = threads.get(e["account"])
+            th = (known or {}).get(e["id"])
             if not th:
-                if key not in current and NOW - (e.get("last_seen") or 0) > 3600_000:
+                # gone for an hour from a database that could be read
+                if known is not None and key not in current and NOW - (e.get("last_seen") or 0) > 3600_000:
                     drop.append(key)
                 continue
             if not th["user"] or th["archived"]:
@@ -631,6 +774,9 @@ def main():
         if e.get("pane"):
             row.update({"pane": True, "beside": e.get("beside"), "beside_title": title_of(e["beside"]) if e.get("beside") else ""})
         row["root"] = root = e.get("root")
+        if key in stopped:
+            row["stopped"] = stopped[key]
+            lost.append(row)
         if root == "herdr":
             out.append(row)
         elif root == "outside":
@@ -646,15 +792,25 @@ def main():
             row["parent_title"] = title_of(e.get("parent")) if e.get("parent") else ""
             derived.append(row)
     with_panes(out)
+    # Many at once means something else went wrong (a folder or database out of reach): keep them.
+    if len(drop) > 10:
+        sys.stderr.write(f"not dropping {len(drop)} sessions at once\n")
+        drop = []
     for key in drop:
         reg.pop(key, None)
     save_registry(reg)
+    if imported:
+        try:
+            os.remove(IMPORTS)
+        except OSError:
+            pass
     out.sort(key=lambda r: r.get("last") or 0, reverse=True)
     herdr_ids = {"claude": [r["id"] for r in out if r["kind"] == "claude"], "codex": [r["id"] for r in out if r["kind"] == "codex"]}
     write_atomic(os.path.join(STORE, "derived.json"), json.dumps({"updated": NOW, "derived": derived, "herdr": herdr_ids}, ensure_ascii=False))
     strip = lambda accts, k: [{x: a[x] for x in ("name", "cmd", "main", k)} for a in accts]
+    # "stopped": every session (whichever panel lists it) whose tab lost its program (see `stopped` above)
     text = json.dumps({"accounts": {"claude": strip(claudes, "config"), "codex": strip(codexes, "home")},
-                       "sessions": out}, ensure_ascii=False)
+                       "sessions": out, "stopped": lost}, ensure_ascii=False)
     # The session-search window (Ctrl+Shift+S) reads the last list from here.
     write_atomic(os.path.join(STORE, "herdr-list.json"), text)
     sys.stdout.write(text)
@@ -668,4 +824,14 @@ def write_atomic(path, text):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        with RunLock():
+            main()
+    except Busy as busy:
+        # The last list stands; nothing is saved this time.
+        sys.stderr.write(f"registry busy ({busy}): showing the last list\n")
+        try:
+            with open(os.path.join(STORE, "herdr-list.json"), encoding="utf-8") as f:
+                sys.stdout.write(f.read())
+        except OSError:
+            sys.exit(1)

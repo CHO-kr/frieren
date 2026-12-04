@@ -4,6 +4,8 @@
 // summoning for sub-agents, "!" when it needs you, a flower field when done, asleep when idle.
 // This mod is also the one that reads the screens: it shares what it finds as shared("pixel.activity") for pixel-pane.
 // Reads: usage-gauge's usage.json, the session list caches, pane-account/who.py for agents started by hand.
+// A member whose tab has no real name (its number, or "Claude Code" / "Codex" from the + menu) is shown under its
+// session's title from the Herdr session list (herdr-list.json); the tab itself keeps its name.
 // Writes only shared("journey.party") (character picks, the same as the journey layout's) and shared("pixel.activity").
 // An agent that reports no status to Herdr (a Claude Code background job: its pane says claude, agents() lacks it) is
 // listed too, its status read from its screen (shared in pixel.activity as `status`).
@@ -14,7 +16,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, panes, spaces, terminals, appHome, home, readTextFile, exec, hc, run, setAgentOrder, theme, shared, setShared, layout, checking, openOverlay } from "herdr";
-import { ROSTER, character, facePath, familyOf, frames, battleLine, classify, screenStatus, isAgentPane, entriesFor, agentKey, settle, launched, modelName, cleanText, gauges, ART, alpha, backdrop, ACTING } from "./lib.js";
+import { ROSTER, character, facePath, familyOf, frames, battleLine, classify, screenStatus, isAgentPane, entriesFor, agentKey, settle, launched, modelName, cleanText, gauges, ART, alpha, backdrop, ACTING, liveTitles, shownName } from "./lib.js";
 
 const HOME = appHome();
 const JOBS_FILE = `${HOME}/mods/journey-party/jobs.json`;
@@ -86,6 +88,7 @@ export default class PixelParty extends View {
     this.jobs = {};
     this.jobsLoaded = false;
     this.usage = null;
+    this.titles = {}; // address -> its session's title (herdr-list.json)
     this.claude = [];
     this.codex = [];
     this.who = {};
@@ -143,14 +146,17 @@ export default class PixelParty extends View {
 
   load(cx) {
     cx.spawn(async (cx) => {
-      const [u, c, x] = await Promise.all([
+      const [u, c, x, h] = await Promise.all([
         readTextFile(`${DATA()}/usage.json`).catch(() => null),
         readTextFile(`${DATA()}/claude-list.json`).catch(() => null),
         readTextFile(`${DATA()}/codex-list.json`).catch(() => null),
+        readTextFile(`${DATA()}/herdr-list.json`).catch(() => null),
       ]);
       this.usage = parse(u) ?? this.usage;
       this.claude = parse(c)?.sessions ?? this.claude;
       this.codex = parse(x)?.threads ?? this.codex;
+      const herdr = parse(h);
+      if (herdr) this.titles = liveTitles(herdr);
       cx.notify();
     });
   }
@@ -281,7 +287,7 @@ export default class PixelParty extends View {
         v_flex().flex_1().min_w(0).gap(3)
           .child(h_flex().w_full().min_w(0).gap(6).items_center()
             .when(a.focused, (el) => el.child(svg("mods/pixel-chrome/icons/cursor.svg").size(10).flex_none().text_color(t.accent)))
-            .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(a.tab_name || a.address))
+            .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(this.nameOf(a)))
             .when(Boolean(out), (el) => el.child(div().id(`out-${a.address}`).flex_none().px(3).border(1).border_color(out[1])
               .font_family("Galmuri9").text_size(9).text_color(out[1]).tooltip(out[2]).child(out[0])))
             .child(a.status === "blocked"
@@ -303,6 +309,11 @@ export default class PixelParty extends View {
             .child(this.bar(`mp-${a.address}`, "MP", g.mp, "#86b4ff", t))
             .when(Boolean(d?.context), (el) => el.child(this.bar(`mem-${a.address}`, "MEM", memGauge(d.context), MEM, t, this.inn(a, d, t))))),
       );
+  }
+
+  // Its tab's name, or its session's title while the tab has no name of its own ("Claude Code", a number).
+  nameOf(a) {
+    return shownName(a.tab_name, this.titles[a.address]).text || a.address;
   }
 
   go(a) {
@@ -333,7 +344,7 @@ export default class PixelParty extends View {
       .hover((s) => s.bg(t.hover))
       .on_click(() => this.go(a))
       .child(image(facePath(ch)).size(18).flex_none())
-      .child(div().flex_1().min_w(0).truncate().text_color(a.status === "idle" ? t.muted : t.foreground).child(a.tab_name || a.address))
+      .child(div().flex_1().min_w(0).truncate().text_color(a.status === "idle" ? t.muted : t.foreground).child(this.nameOf(a)))
       .child(div().flex_none().font_family("Galmuri9").text_size(10).text_color(ch.color).child(ch.name))
       .when(g.hp?.pct != null, (el) => el.child(div().flex_none().font_family("Galmuri9").text_size(10)
         .text_color(g.hp.pct <= 20 ? t.blocked : t.dim).child(`HP ${g.hp.pct}%`)))
