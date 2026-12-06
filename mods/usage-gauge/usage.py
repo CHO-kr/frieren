@@ -284,6 +284,32 @@ def waiting(agent, args):
     return row
 
 
+def claude_login_hint(name, folder, email):
+    """How to sign this Claude folder in again as `email`: its own command (claude, or a claude2.cmd wrapper), else
+    claude with its CLAUDE_CONFIG_DIR."""
+    login = f"auth login --email {email}"
+    if name == "claude" or os.path.isfile(os.path.join(HOME, rf".local\bin\{name}.cmd")):
+        return f"To fix: run `{name} {login}` in a terminal (older Claude Code: start `{name}`, type /login) and sign in as {email}."
+    return f"To fix: set CLAUDE_CONFIG_DIR={folder}, run `claude {login}` and sign in as {email}."
+
+
+def same_logins(accounts, folders):
+    """A Claude folder signed in to another listed account while its profile names a different one (a /login that
+    picked the browser's current claude.ai account): its numbers are that account's, so it shows "login" with how to
+    sign it in again, not a copy of the other chip (2026-12-06: ~/.claude held claude3's login and showed its 4%)."""
+    claude = [a for a in accounts if a.get("agent") == "claude"]
+    for a in claude:
+        login, recorded = a.get("login"), a.get("email")
+        if not login or not recorded or login == recorded:
+            continue
+        other = next((b for b in claude if b is not a and (b.get("login") or b.get("email")) == login
+                      and (b.get("login") or login) == (b.get("email") or login)), None)
+        if other:
+            a.update(same_as=other["name"], windows=[], login_needed=True,
+                     warning=f"Signed in as {login}, the same account as {other['name']}, not {recorded}: its numbers would be "
+                             f"{other['name']}'s, so none are shown. {claude_login_hint(a['name'], folders.get(a['name'], ''), recorded)}")
+
+
 def codex_login_hint(name, home):
     """How to log this Codex account in again: its wrapper (codex2 login), else codex with its CODEX_HOME."""
     if name == "codex" or os.path.isfile(os.path.join(HOME, rf".local\bin\{name}.cmd")):
@@ -346,6 +372,7 @@ def main():
                 row.update(stale=True, error=error, login_needed=login_needed or None,
                            retry_at=now + e.seconds * 1000 if isinstance(e, Wait) else None)
             accounts.append(row)
+    same_logins(accounts, {args[0]: args[1] for fn, args in jobs if fn is claude_usage})
 
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     with open(CACHE, "w", encoding="utf-8") as f:
