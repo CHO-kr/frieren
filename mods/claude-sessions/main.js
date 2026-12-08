@@ -4,7 +4,10 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, terminals, agents, spaces, run, theme, notify, appHome, layout, openOverlay, shared, setShared, nextCommand } from "herdr";
+import { exec, terminals, agents, spaces, run, theme, notify, appHome, layout, openOverlay, shared, setShared, nextCommand, window, home } from "herdr";
+
+// window() can be null while the app starts: ask each time, and until it answers tell by the home folder.
+const platform = () => window()?.platform ?? (/^[A-Za-z]:[\\/]/.test(home()) ? "windows" : home().startsWith("/Users/") ? "macos" : "linux");
 
 // Spaces. herdr-sessions/spaces.py sorts every session into one of the spaces in spaces.json
 // (none: no sorting, every session listed); the Herdr sessions panel shares the answer as "sessions.spaces"
@@ -205,9 +208,13 @@ export default class ClaudeSessions extends View {
     cx.spawn(async (cx) => {
       try {
         // list.ps1 takes 2-4 s, but PowerShell 5.1 can stall past exec's default 30 s while the
-        // PC is busy (2026-11-17), so it gets two minutes.
-        const r = await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", `${appHome()}/mods/claude-sessions/list.ps1`], { timeout: 120000 });
-        if (r.code !== 0) throw new Error(r.stderr.trim() || `list.ps1 exited with ${r.code}`);
+        // PC is busy (2026-11-17), so it gets two minutes. Elsewhere list.py reads the same folders.
+        const windows = platform() === "windows";
+        const script = `${appHome()}/mods/claude-sessions/${windows ? "list.ps1" : "list.py"}`;
+        const r = windows
+          ? await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script], { timeout: 120000 })
+          : await exec("python3", ["-X", "utf8", script], { timeout: 120000 });
+        if (r.code !== 0) throw new Error(r.stderr.trim() || `${windows ? "list.ps1" : "list.py"} exited with ${r.code}`);
         const data = JSON.parse(r.stdout);
         this.sessions = data.sessions.filter((s) => !s.archived);
         this.accounts = data.accounts?.length ? data.accounts : [MAIN];

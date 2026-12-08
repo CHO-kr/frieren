@@ -2,7 +2,8 @@
 # sessions, and open a session in its space. Prints {"spaces", "map": {"claude:<id>" | "codex:<id>":
 # space name}, "all", "updated"} and writes it to space-map.json.
 #
-# The spaces come from spaces.json next to the lists (%LOCALAPPDATA%\herdr-sessions\spaces.json):
+# The spaces come from spaces.json next to the lists (%LOCALAPPDATA%\herdr-sessions\spaces.json; macOS
+# ~/Library/Caches/herdr-sessions, Linux ~/.local/share/herdr-sessions):
 #   {"spaces": [{"key", "name" (the Herdr space's name), "folder", "about",
 #                "words" (a regular expression, case-insensitive), "weight" (how much one word counts)}],
 #    "folders": {"<folder>": "<key>"},   a project folder (or a folder above one) -> its space
@@ -40,7 +41,18 @@ except ImportError:
     zstandard = None
 
 HOME = os.path.expanduser("~")
-STORE = os.path.join(os.environ.get("LOCALAPPDATA", HOME), "herdr-sessions")
+def data_store():
+    """Where the sessions mods keep their files: %LOCALAPPDATA%, ~/Library/Caches or $XDG_DATA_HOME."""
+    if os.environ.get("HERDR_SESSIONS_DIR"):
+        return os.environ["HERDR_SESSIONS_DIR"]
+    if os.name == "nt":
+        return os.path.join(os.environ.get("LOCALAPPDATA", HOME), "herdr-sessions")
+    if sys.platform == "darwin":
+        return os.path.join(HOME, "Library", "Caches", "herdr-sessions")
+    return os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local", "share")), "herdr-sessions")
+
+
+STORE = data_store()
 CONFIG = os.path.join(STORE, "spaces.json")
 CACHE = os.path.join(STORE, "space-cache.json")
 OUT = os.path.join(STORE, "space-map.json")

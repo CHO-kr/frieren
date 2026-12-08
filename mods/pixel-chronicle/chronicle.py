@@ -32,7 +32,18 @@ from datetime import datetime
 
 HOME = os.path.expanduser("~")
 BIN = os.path.join(HOME, ".local", "bin")
-STORE = os.path.join(os.environ.get("LOCALAPPDATA", HOME), "herdr-sessions")
+def data_store():
+    """Where the sessions mods keep their files: %LOCALAPPDATA%, ~/Library/Caches or $XDG_DATA_HOME."""
+    if os.environ.get("HERDR_SESSIONS_DIR"):
+        return os.environ["HERDR_SESSIONS_DIR"]
+    if os.name == "nt":
+        return os.path.join(os.environ.get("LOCALAPPDATA", HOME), "herdr-sessions")
+    if sys.platform == "darwin":
+        return os.path.join(HOME, "Library", "Caches", "herdr-sessions")
+    return os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local", "share")), "herdr-sessions")
+
+
+STORE = data_store()
 REGISTRY = os.path.join(STORE, "herdr-made.json")
 OWN = os.environ.get("CHRONICLE_STORE") or STORE  # tests point this elsewhere
 STATE = os.path.join(OWN, "chronicle-state.json")
@@ -108,7 +119,11 @@ def cut(s, n=80):
 
 
 def idle_ms():
-    """How long since the last mouse or keyboard input on this desktop."""
+    """How long since the last mouse or keyboard input on this desktop (Windows only; None elsewhere, so the
+    away-and-back report is not made there)."""
+    if os.name != "nt":
+        return None
+
     class LASTINPUTINFO(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
     try:
@@ -123,16 +138,28 @@ def idle_ms():
 
 # ---------- accounts and their context limits --------------------------------------------------
 
-def claude_configs():
-    out = {"claude": os.path.join(HOME, ".claude")}
-    for path in glob.glob(os.path.join(BIN, "claude*.cmd")):
+def wrappers(prefix, variable):
+    """The account wrappers in ~/.local/bin as {name: folder}: claude2.cmd on Windows, an executable shell script
+    (claude2, codex-work) elsewhere, each setting `variable` (CLAUDE_CONFIG_DIR or CODEX_HOME)."""
+    out = {}
+    windows = os.name == "nt"
+    for path in glob.glob(os.path.join(BIN, prefix + ("*.cmd" if windows else "*"))):
         try:
-            m = re.search(r"CLAUDE_CONFIG_DIR=([^\"\r\n]+)", open(path, encoding="utf-8", errors="replace").read())
+            if not windows and (not os.access(path, os.X_OK) or os.path.getsize(path) > 256_000):
+                continue
+            text = open(path, encoding="utf-8", errors="replace").read()
         except OSError:
             continue
+        m = re.search(r'^\s*(?:export\s+)?' + variable + r'\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s#;&]+))', text, re.M) \
+            or re.search(variable + r"=([^\"\r\n]+)", text)
         if m:
-            out[os.path.splitext(os.path.basename(path))[0]] = os.path.expandvars(m.group(1).replace("%USERPROFILE%", HOME))
+            raw = next(v for v in m.groups() if v is not None).replace("%USERPROFILE%", HOME).replace("${HOME}", HOME)
+            out[re.sub(r"\.cmd$", "", os.path.basename(path), flags=re.I)] = os.path.expanduser(os.path.expandvars(raw))
     return out
+
+
+def claude_configs():
+    return {"claude": os.path.join(HOME, ".claude"), **wrappers("claude", "CLAUDE_CONFIG_DIR")}
 
 
 def codex_homes():
@@ -140,6 +167,9 @@ def codex_homes():
     others = os.path.join(HOME, ".local", "share", "codex-accounts")
     for name in os.listdir(others) if os.path.isdir(others) else []:
         out[name] = os.path.join(others, name)
+    if os.name != "nt":
+        for name, folder in wrappers("codex", "CODEX_HOME").items():
+            out.setdefault(name, folder)
     return out
 
 

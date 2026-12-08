@@ -22,7 +22,20 @@ import urllib.error
 import urllib.request
 
 HOME = os.path.expanduser("~")
-CACHE = os.path.join(os.environ.get("LOCALAPPDATA", HOME), "herdr-sessions", "usage.json")
+
+
+def data_store():
+    """Where the sessions mods keep their files: %LOCALAPPDATA%, ~/Library/Caches or $XDG_DATA_HOME."""
+    if os.environ.get("HERDR_SESSIONS_DIR"):
+        return os.environ["HERDR_SESSIONS_DIR"]
+    if os.name == "nt":
+        return os.path.join(os.environ.get("LOCALAPPDATA", HOME), "herdr-sessions")
+    if sys.platform == "darwin":
+        return os.path.join(HOME, "Library", "Caches", "herdr-sessions")
+    return os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local", "share")), "herdr-sessions")
+
+
+CACHE = os.path.join(data_store(), "usage.json")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 previous = {}
 now = 0
@@ -67,23 +80,80 @@ def extra_folders(prefix, login):
             if n.lower().startswith((f".{prefix}-", f".{prefix}_")) and os.path.isfile(os.path.join(HOME, n, login))]
 
 
+def wrappers(prefix, variable):
+    """The account wrappers in ~/.local/bin as (name, folder): claude2.cmd / codex-work.cmd on Windows, executable
+    shell scripts (claude2, codex-work) elsewhere, each setting `variable` (CLAUDE_CONFIG_DIR or CODEX_HOME)."""
+    pattern = os.path.join(HOME, ".local", "bin", prefix + ("*.cmd" if os.name == "nt" else "*"))
+    found = []
+    for wrapper in sorted(glob.glob(pattern)):
+        if os.name != "nt" and not os.access(wrapper, os.X_OK):
+            continue
+        try:
+            if os.path.getsize(wrapper) > 256_000:
+                continue
+            with open(wrapper, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        m = re.search(r'^\s*(?:export\s+)?' + re.escape(variable) + r'\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s#;&]+))', text, re.M | re.I)
+        if not m:
+            m = re.search(re.escape(variable) + r'=([^"\r\n]+)', text)
+        if not m:
+            continue
+        raw = next((v for v in m.groups() if v is not None), "").strip()
+        raw = raw.replace("%USERPROFILE%", HOME).replace("%HOME%", HOME).replace("${HOME}", HOME)
+        found.append((re.sub(r"\.cmd$", "", os.path.basename(wrapper), flags=re.I),
+                      os.path.normpath(os.path.expanduser(os.path.expandvars(raw)))))
+    return found
+
+
+def has_wrapper(name):
+    """Whether ~/.local/bin has this account's own command (claude2.cmd on Windows, claude2 elsewhere)."""
+    return os.path.isfile(os.path.join(HOME, ".local", "bin", name + (".cmd" if os.name == "nt" else "")))
+
+
+def claude_signed_in(folder):
+    """A login file, or on macOS a config folder (Claude Code keeps the login in the Keychain there)."""
+    return os.path.isfile(os.path.join(folder, ".credentials.json")) or (
+        sys.platform == "darwin" and os.path.isfile(os.path.join(folder, ".claude.json")))
+
+
 def claude_accounts():
-    """Each Claude Code login as (name, config folder, profile file): ~/.claude, each ~/.local/bin/claude*.cmd's
+    """Each Claude Code login as (name, config folder, profile file): ~/.claude, each ~/.local/bin/claude* wrapper's
     CLAUDE_CONFIG_DIR (claude2 → ~/.claude-2), and any other ~/.claude-<name> folder. ~/.claude and the
     ~/.claude-<name> folders count once they hold a login; a wrapper's folder always counts (its chip then asks
     for a login)."""
     found = Accounts()
     default = os.path.join(HOME, ".claude")
-    if os.path.isfile(os.path.join(default, ".credentials.json")):
+    if claude_signed_in(default) or (sys.platform == "darwin" and os.path.isfile(os.path.join(HOME, ".claude.json"))):
         found.add("claude", default, os.path.join(HOME, ".claude.json"))
-    for wrapper in sorted(glob.glob(os.path.join(HOME, r".local\bin\claude*.cmd"))):
-        m = re.search(r'CLAUDE_CONFIG_DIR=([^"\r\n]+)', open(wrapper, encoding="utf-8", errors="replace").read())
-        if m:
-            folder = os.path.expandvars(m.group(1))
-            found.add(os.path.splitext(os.path.basename(wrapper))[0], folder, os.path.join(folder, ".claude.json"))
-    for name, folder in extra_folders("claude", ".credentials.json"):
+    for name, folder in wrappers("claude", "CLAUDE_CONFIG_DIR"):
+        found.add(name, folder, os.path.join(folder, ".claude.json"))
+    for name, folder in extra_folders("claude", ".claude.json" if sys.platform == "darwin" else ".credentials.json"):
         found.add(name, folder, os.path.join(folder, ".claude.json"))
     return found.found
+
+
+def claude_oauth(name, folder):
+    """OAuth record from the portable file or the account's macOS Keychain item."""
+    try:
+        return read_json(os.path.join(folder, ".credentials.json"))["claudeAiOauth"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    if sys.platform != "darwin":
+        raise RuntimeError("Claude credentials were not found.")
+    plain = "Claude Code-credentials"
+    services = [plain] if name == "claude" else [plain + "-" + hashlib.sha256(folder.encode()).hexdigest()[:8], plain]
+    for service in services:
+        try:
+            result = subprocess.run(["security", "find-generic-password", "-s", service, "-w"], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True, encoding="utf-8", timeout=10)
+            if result.returncode == 0:
+                return json.loads(result.stdout)["claudeAiOauth"]
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            pass
+    # Never include keychain output or credential content in this error.
+    raise RuntimeError("Claude credentials were not found in the config directory or macOS Keychain.")
 
 
 class Wait(RuntimeError):
@@ -122,10 +192,10 @@ def claude_usage(name, folder, profile):
         out["email"] = read_json(profile).get("oauthAccount", {}).get("emailAddress")
     except (OSError, ValueError):
         pass
-    credentials = os.path.join(folder, ".credentials.json")
-    if not os.path.isfile(credentials):
+    try:
+        oauth = claude_oauth(name, folder)
+    except RuntimeError:
         raise LoggedOut(f"Not logged in. Run `{name}` in a terminal and log in once.")
-    oauth = read_json(credentials)["claudeAiOauth"]
     out.update(claude_login(name, oauth["accessToken"], out["email"]))
     req = urllib.request.Request("https://api.anthropic.com/api/oauth/usage",
                                  headers={"Authorization": "Bearer " + oauth["accessToken"], "anthropic-beta": "oauth-2025-04-20"})
@@ -163,9 +233,10 @@ def codex_program():
     """The codex program to start an app-server with: the Codex app's own copy, else the Codex CLI on PATH.
     npm's codex.cmd starts node, which starts a codex.exe inside the package; that codex.exe is used when it's
     there, so stopping it ends the app-server."""
-    exes = sorted(glob.glob(os.path.expandvars(r"%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe")), key=os.path.getmtime, reverse=True)
-    if exes:
-        return exes[0]
+    if os.name == "nt":
+        exes = sorted(glob.glob(os.path.expandvars(r"%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe")), key=os.path.getmtime, reverse=True)
+        if exes:
+            return exes[0]
     found = shutil.which("codex")
     if found and found.lower().endswith((".cmd", ".bat")):
         package = os.path.join(os.path.dirname(found), "node_modules", "@openai", "codex")
@@ -179,16 +250,18 @@ def codex_program():
 
 def codex_accounts():
     """Each Codex login as (name, CODEX_HOME): ~/.codex (or $CODEX_HOME), each ~/.local/share/codex-accounts/<name>
-    with its ~/.local/bin/<name>.cmd, and any other ~/.codex-<name> folder. ~/.codex and the ~/.codex-<name>
+    with its ~/.local/bin/<name>.cmd, each other ~/.local/bin/codex* wrapper's CODEX_HOME, and any other ~/.codex-<name> folder. ~/.codex and the ~/.codex-<name>
     folders count once they hold a login (auth.json); a wrapper's folder always counts."""
     found = Accounts()
     default = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
     if os.path.isfile(os.path.join(default, "auth.json")):
         found.add("codex", default)
-    others = os.path.join(HOME, r".local\share\codex-accounts")
+    others = os.path.join(HOME, ".local", "share", "codex-accounts")
     for name in sorted(os.listdir(others)) if os.path.isdir(others) else []:
-        if os.path.isfile(os.path.join(HOME, rf".local\bin\{name}.cmd")):
+        if has_wrapper(name):
             found.add(name, os.path.join(others, name))
+    for name, folder in wrappers("codex", "CODEX_HOME"):
+        found.add(name, folder)
     for name, folder in extra_folders("codex", "auth.json"):
         found.add(name, folder)
     return found.found
@@ -276,10 +349,10 @@ def waiting(agent, args):
         return None
     if agent == "claude":
         try:
-            token = read_json(os.path.join(args[1], ".credentials.json"))["claudeAiOauth"]["accessToken"]
+            token = claude_oauth(args[0], args[1])["accessToken"]
             if hashlib.sha256(token.encode()).hexdigest()[:16] != row.get("token_fp"):
                 return None
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, RuntimeError):
             pass
     return row
 
@@ -288,7 +361,7 @@ def claude_login_hint(name, folder, email):
     """How to sign this Claude folder in again as `email`: its own command (claude, or a claude2.cmd wrapper), else
     claude with its CLAUDE_CONFIG_DIR."""
     login = f"auth login --email {email}"
-    if name == "claude" or os.path.isfile(os.path.join(HOME, rf".local\bin\{name}.cmd")):
+    if name == "claude" or has_wrapper(name):
         return f"To fix: run `{name} {login}` in a terminal (older Claude Code: start `{name}`, type /login) and sign in as {email}."
     return f"To fix: set CLAUDE_CONFIG_DIR={folder}, run `claude {login}` and sign in as {email}."
 
@@ -312,7 +385,7 @@ def same_logins(accounts, folders):
 
 def codex_login_hint(name, home):
     """How to log this Codex account in again: its wrapper (codex2 login), else codex with its CODEX_HOME."""
-    if name == "codex" or os.path.isfile(os.path.join(HOME, rf".local\bin\{name}.cmd")):
+    if name == "codex" or has_wrapper(name):
         return f"Run `{name} login` in a terminal to log in again."
     return f"Set CODEX_HOME={home} and run `codex login` to log in again."
 
@@ -352,9 +425,9 @@ def main():
                 if agent == "claude":
                     # The login check is another endpoint, so it still runs while usage waits.
                     try:
-                        token = read_json(os.path.join(args[1], ".credentials.json"))["claudeAiOauth"]["accessToken"]
+                        token = claude_oauth(args[0], args[1])["accessToken"]
                         row.update(claude_login(args[0], token, row.get("email")))
-                    except (OSError, ValueError, KeyError):
+                    except (OSError, ValueError, KeyError, RuntimeError):
                         pass
                 accounts.append(row)
                 continue

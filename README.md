@@ -1,6 +1,6 @@
 # Frieren: Herdr layouts
 
-Two Windows layouts for the [Herdr](https://herdr.dev) desktop app, made for running several
+Two layouts for the [Herdr](https://herdr.dev) desktop app on Windows, macOS and Linux, made for running several
 **Claude Code** and **Codex** accounts side by side, dressed as a fantasy party from *Frieren*.
 
 **Made for people who use Herdr together with the Claude and Codex desktop apps.** Your app sessions
@@ -39,7 +39,7 @@ with `Ctrl+Shift+L`.
 
 ![Frieren Pixel layout in Herdr](docs/frieren-pixel.png)
 
-> Windows 10/11 only. The UI text is English.
+> Windows 10/11, macOS (see [macOS](#macos)) and Linux (see [Linux](#linux)). The UI text is English.
 
 ## Frieren Pixel
 
@@ -332,7 +332,7 @@ no settings changed.
 
 | What | Why |
 |---|---|
-| Windows 10/11, Windows PowerShell 5.1 | the mods use PowerShell, `.cmd` wrappers and Windows APIs |
+| Windows 10/11, Windows PowerShell 5.1 (or macOS / Linux: see [macOS](#macos), [Linux](#linux)) | on Windows the mods use PowerShell, `.cmd` wrappers and Windows APIs |
 | [Herdr](https://herdr.dev) desktop app with `hc` on PATH | the app itself; Frieren Pixel reads agent screens with `hc read` |
 | Python 3.10+ on PATH, with [Pillow](https://pypi.org/project/pillow/) | usage, session lists, thumbnails, clipboard images |
 | Claude Code at `~/.local/bin/claude.exe` and the Claude desktop app | the Claude session list; the usage gauges read Claude Code's login (run `claude` and log in once) |
@@ -344,6 +344,56 @@ no settings changed.
 
 ```powershell
 python -m pip install pillow zstandard
+```
+
+## macOS
+
+Everything works on macOS too. What differs:
+
+| What | On macOS |
+|---|---|
+| Requirements | macOS with Herdr, `python3` (3.9+) on PATH (Pillow optional: without it, `sips` makes thumbnails and AppleScript saves screenshots), `hc` and `git` on PATH |
+| Session lists | Claude Code transcripts in `~/.claude/projects`, the Claude desktop app's `~/Library/Application Support/Claude/claude-code-sessions`, and `codex` on PATH (or the Codex app) for the Codex list |
+| Extra accounts | any shell wrapper in `~/.local/bin` named `claude-<name>`, `claude<N>`, `codex-<name>` or `codex<N>` that sets `CLAUDE_CONFIG_DIR` / `CODEX_HOME` (see below) |
+| Claude usage | read from `.credentials.json` or, as Claude Code stores it on macOS, the login Keychain (`Claude Code-credentials`, or `Claude Code-credentials-<hash>` for another config dir). macOS may ask once to allow `security` to read it |
+| Caches | `~/Library/Caches/herdr-sessions` instead of `%LOCALAPPDATA%\herdr-sessions` |
+| Paste | Herdr's own `Cmd+V` already pastes text, copied files and screenshots, so you don't need the `ctrl-v` smart paste key |
+| Sprites | macOS draws colour fonts in one colour, so the pixel mods draw each sprite as a stack of one-colour layers (`*.ttf.layers.json` beside the fonts) |
+| Folded sidebar | the brand row is behind the traffic lights, so the unfold button sits at the top of the SPACES list |
+| `Cmd+W` | `close-session` closes the focused session but never its space: a pane if the tab has several, else the tab; the space's last session is replaced by a fresh shell tab in the space's folder (Herdr's own `Cmd+W` closes the last tab's space) |
+| `Cmd+Z` | does nothing in a terminal (`terminal.clear_selection`), so a stray undo can't suspend the agent |
+
+Install by hand:
+
+```sh
+git clone https://github.com/CHO-kr/frieren /tmp/frieren
+src=/tmp/frieren; h=~/.config/herdr-app
+taken=$(for m in "$src"/mods/*/; do n=$(basename "$m"); [ -e "$h/mods/$n" ] && echo "mods/$n"; done
+        for f in "$src"/layouts/* "$src"/themes/* "$src"/backgrounds/*; do r=${f#$src/}; [ -e "$h/$r" ] && echo "$r"; done)
+if [ -n "$taken" ]; then echo "Already there, rename before copying: $taken"; else
+  mkdir -p "$h"/layouts "$h"/themes "$h"/backgrounds "$h"/mods
+  for m in "$src"/mods/*/; do
+    n=$(basename "$m"); mkdir "$h/mods/$n"
+    cp "$m/mod.json" "$h/mods/$n/"   # first, so Herdr doesn't dock the mod into the layout you're looking at
+    rsync -a --exclude mod.json "$m" "$h/mods/$n/"
+  done
+  cp "$src"/layouts/* "$h"/layouts/; cp "$src"/themes/* "$h"/themes/; cp "$src"/backgrounds/* "$h"/backgrounds/
+fi
+for m in "$src"/mods/*/; do herdr-app check "$h/mods/$(basename "$m")"; done
+herdr-app do layout.switch --name frieren-pixel
+```
+
+Then merge `keys.json` from this repo into yours (leave out `terminal` → `ctrl-v` on macOS). **Never replace `keys.json`**: once it's edited,
+Herdr treats the whole file as yours, so a file with only these keys loses every default shortcut,
+`Cmd+V` and `Cmd+C` included. If that happened, `ctrl-alt-shift-escape` sets `keys.json` aside so the
+defaults come back (it also goes back to the default `main` layout), then merge these keys in again.
+
+A wrapper for a second account:
+
+```sh
+#!/bin/sh
+# ~/.local/bin/claude-work: Claude Code with a second account (chmod +x it)
+CLAUDE_CONFIG_DIR="$HOME/.claude-work" exec claude "$@"
 ```
 
 ## Install
@@ -382,8 +432,9 @@ if ($taken) { "Already there, rename before copying: $($taken -join ', ')" } els
 }
 ```
 
-Then **merge** the keys into your `~/.config/herdr-app/keys.json`. Don't replace the file, and check
-that you don't already use these keys:
+Then **merge** the keys into your `~/.config/herdr-app/keys.json`. Don't replace the file (Herdr would
+lose every default shortcut), and check that you don't already use these keys. On macOS leave out the
+`terminal` → `ctrl-v` key: `Cmd+V` already pastes files and screenshots:
 
 ```json
 {
@@ -398,10 +449,17 @@ that you don't already use these keys:
     "ctrl-shift-j": "mod.open:pixel-chronicle"
   },
   "terminal": {
-    "ctrl-v": "smart-paste.paste"
+    "ctrl-v": "smart-paste.paste",
+    "cmd-z": "terminal.clear_selection"
+  },
+  "global": {
+    "cmd-w": "mod.open:close-session"
   }
 }
 ```
+
+`cmd-w` and `cmd-z` are for macOS (see [macOS](#macos)): `Cmd+W` closes a session without closing its
+space, and `Cmd+Z` in a terminal does nothing instead of suspending the agent.
 
 Check the mods and switch to a layout:
 
@@ -410,7 +468,7 @@ foreach ($m in Get-ChildItem "$env:TEMP\frieren\mods" -Directory) { herdr-app ch
 herdr-app do layout.switch --name frieren-pixel     # or frieren-journey
 ```
 
-Install all twenty-two mods, even if you want only one layout. Nine tool mods collect usage, session
+Install all twenty-three mods, even if you want only one layout. Ten tool mods collect usage, session
 lists and accounts. The four `journey-*` mods draw Frieren Journey, and the nine `pixel-*` mods draw
 Frieren Pixel. The pixel mods also read `journey-party/jobs.json`, `journey-spaces/places.json` and
 `pane-account`.
@@ -541,18 +599,38 @@ These mods are trusted code that runs on your machine. Before installing, know t
   Nothing else goes out. What the party reads from agent screens stays on your machine. Claude
   sessions started with Remote Control (see above) are reachable from your Claude account, as
   Claude Code's own `--remote-control` makes them.
-- **write** caches to `%LOCALAPPDATA%\herdr-sessions` (including `herdr-made.json`, the sessions
+- **write** caches to `%LOCALAPPDATA%\herdr-sessions` (macOS `~/Library/Caches/herdr-sessions`, Linux
+  `~/.local/share/herdr-sessions`; including `herdr-made.json`, the sessions
   started in Herdr, `space-cache.json` / `space-map.json`, the space word counts and where each
   session goes, and `chronicle-state.json` / `journal.jsonl`, the journey log),
   `%LOCALAPPDATA%\herdr-claude-sessions` and `~/.config/herdr-app/.thumbs`. Nothing
   writes to Claude's or Codex's own files. Frieren Pixel also rewrites the background and color lines of its
   own layout file once an hour.
 
+## Linux
+
+Works on Linux too, the same way as on macOS (tested on Ubuntu 26.04, Wayland, Herdr 0.1.20). What differs:
+
+| What | On Linux |
+|---|---|
+| Requirements | Herdr, `python3` on PATH, `hc` and `git` on PATH; `xdg-open` (results panel); `wl-paste` or `xclip` for smart paste; Pillow for thumbnails |
+| Session lists | Claude Code transcripts in `~/.claude/projects` (there is no Claude desktop app on Linux), and `codex` on PATH for the Codex list (untested: no Codex on the test machine) |
+| Extra accounts | the same shell wrappers in `~/.local/bin` as on macOS |
+| Caches | `~/.local/share/herdr-sessions` (or `$XDG_DATA_HOME/herdr-sessions`) |
+| Paste | leave out `terminal` → `ctrl-v` when merging `keys.json`: smart paste pastes only text here, while Herdr's own `Ctrl+V` (`terminal.paste_image`) also pastes screenshots |
+| Sprites | as on macOS: Herdr draws colour fonts in one colour, so each sprite is a stack of one-colour layers |
+| Install | the macOS steps above work as they are (they need `rsync`) |
+
 Spending a Codex reset pass is permanent. It always asks for confirmation first.
 
 ## Known limits
 
-- Windows only.
+- Windows, macOS and Linux. Linux is tested on one machine (Ubuntu 26.04, Wayland). What main added after
+  the macOS port (the Herdr sessions panel, the journey log, Delete in the session menu, the multi-account
+  Claude list) has its macOS/Linux branches tested on Linux only.
+- On macOS and Linux a session whose tab lost its program is listed under "stopped" to resume by hand:
+  herdr-sessions pastes the resume line into the bare shell only in PowerShell. The "Since you left"
+  report needs the idle time Windows gives, so it isn't made there either.
 - `Ctrl+V` smart paste works only while one of these layouts is shown. In other layouts that binding
   does nothing: use `Ctrl+Shift+V`, or remove the `terminal` → `ctrl-v` key.
 - The Claude list needs the Claude desktop app. Without the Codex app's `state_5.sqlite`, the Codex list
@@ -580,9 +658,9 @@ Spending a Codex reset pass is permanent. It always asks for confirmation first.
 ## Uninstall
 
 Delete `layouts/frieren-*`, `themes/frieren-*`, `backgrounds/frieren.jpg`,
-`backgrounds/frieren-pixel-*.png`, the twenty-two folders in `mods/` (`usage-gauge`,
+`backgrounds/frieren-pixel-*.png`, the twenty-three folders in `mods/` (`usage-gauge`,
 `herdr-sessions`, `claude-sessions`, `codex-sessions`, `session-menu`, `session-search`, `pane-account`, `results-panel`,
-`smart-paste`, `journey-chrome`, `journey-spaces`, `journey-party`, `journey-tabs`, `pixel-chrome`,
+`smart-paste`, `close-session`, `journey-chrome`, `journey-spaces`, `journey-party`, `journey-tabs`, `pixel-chrome`,
 `pixel-spaces`, `pixel-party`, `pixel-tabs`, `pixel-pane`, `pixel-new-menu`, `pixel-chronicle`, `pixel-help`,
 `pixel-session-tabs`) and the keys above. Switch back with
 `Ctrl+Shift+L`.
@@ -599,7 +677,7 @@ mods/pixel-*                    the nine Frieren Pixel mods: sprite, monster, ef
                                 the stage strips (pixel-party/scenes/) and card stages (pixel-party/backdrops/)
 mods/pixel-party/build/         scripts and cut sprites that build all of the above
 mods/journey-*                  the four Frieren Journey mods (with their pictures)
-mods/ (the rest)                nine tool mods both layouts use (session lists, usage, accounts, …);
+mods/ (the rest)                ten tool mods both layouts use (session lists, usage, accounts, …);
                                 herdr-sessions/spaces.py sorts sessions into spaces (spaces.example.json)
 keys.json                       the key bindings to merge
 RECIPE.md                       the full build brief (exact sizes, colors, behavior)
@@ -621,8 +699,8 @@ you hold the rights to one of them and want it removed, please open an issue.
 
 | File | Source |
 |---|---|
-| `mods/pixel-party/build/spr/*.npz`, `mods/pixel-party/fonts/FrierenDot5-<name>.ttf`, `mods/pixel-party/faces/*.png` | pixel sprites cut from pose sheets made with OpenAI image generation (through Codex; the prompts are in `build/gen_all.ps1`), then grid-snapped and animated by the build scripts |
-| `mods/pixel-party/build/spr_scene/*.npz`, `mods/pixel-party/fonts/FrierenDot5-monsters.ttf`, `-props.ttf` | monsters and camp props cut from two sheets made with OpenAI image generation (through Codex; the prompts are in `build/gen_scene.ps1`), halved and animated by `build/stage_art.py` |
+| `mods/pixel-party/build/spr/*.npz`, `mods/pixel-party/fonts/FrierenDot8-<name>.ttf`, `mods/pixel-party/faces/*.png` | pixel sprites cut from pose sheets made with OpenAI image generation (through Codex; the prompts are in `build/gen_all.ps1`), then grid-snapped and animated by the build scripts |
+| `mods/pixel-party/build/spr_scene/*.npz`, `mods/pixel-party/fonts/FrierenDot8-monsters.ttf`, `-props.ttf` | monsters and camp props cut from two sheets made with OpenAI image generation (through Codex; the prompts are in `build/gen_scene.ps1`), halved and animated by `build/stage_art.py` |
 | `backgrounds/frieren-pixel-*.png`, `mods/pixel-spaces/art/*.png`, `mods/pixel-party/scenes/*.png` | made with OpenAI image generation (through Codex), then reduced to a 64-color pixel grid; the stage strips are 512×36 cuts of the backgrounds at their art resolution |
 | `backgrounds/frieren.jpg` | composed from a Frieren portrait found on Pinterest (artist unknown) |
 | `mods/journey-party/cards/*.png`, `faces/*.png` | character images from [AniList](https://anilist.co/anime/154587) (anime 154587), resized; faces are square crops |
@@ -638,8 +716,8 @@ you hold the rights to one of them and want it removed, please open an issue.
 The magic effects, battle effects (numbers, the anvil, banner, potion, meteors, map, hourglass, fishing
 rod, training dummy and the rest), flames, steam, speech bubbles, stage backdrops and pixel icons are
 drawn by code for Frieren Pixel (`mods/pixel-party/build/anim.py`, `stage_art.py`, `backdrop.py`,
-`assets.py`; `FrierenDot5-fx.ttf`), and so are the special moves, banners and SP gauge
-(`build/special_art.py`; `FrierenDot5-special.ttf`). The magic circle, sparkle, grimoire and
+`assets.py`; `FrierenDot8-fx.ttf`), and so are the special moves, banners and SP gauge
+(`build/special_art.py`; `FrierenDot8-special.ttf`). The magic circle, sparkle, grimoire and
 quill icons were drawn for Frieren Journey. The pixel font is [Galmuri](https://github.com/quiple/galmuri)
 by Lee Minseo (quiple), under the SIL Open Font License 1.1 (`LICENSES/OFL-1.1-Galmuri.txt`). Some mods
 are modified copies of Apache-2.0 licensed code; [`NOTICE`](NOTICE) lists them, and the license text is
@@ -649,7 +727,7 @@ in `LICENSES/`.
 
 ## 한국어 안내
 
-[Herdr](https://herdr.dev) 데스크톱 앱용 Windows 레이아웃 두 개예요. Claude Code와 Codex를 계정 여러
+[Herdr](https://herdr.dev) 데스크톱 앱용 Windows·macOS 레이아웃 두 개예요. Claude Code와 Codex를 계정 여러
 개로 나란히 쓰기 좋게 만들었고, 프리렌 세계의 여행 파티처럼 꾸몄어요. 화면 글자는 영어예요.
 설정 → Look → Layout에서 고르거나 `Ctrl+Shift+L`로 바꿔요.
 

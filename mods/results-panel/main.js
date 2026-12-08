@@ -12,7 +12,11 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
-import { exec, focused, run, theme, settings, notify, appHome, home, layout, readTextFile, watchFolder, openOverlay, closeOverlay, props, shared, panes, terminals, spaces, nextCommand, checking } from "herdr";
+import { exec, focused, run, theme, settings, notify, appHome, home, layout, readTextFile, watchFolder, openOverlay, closeOverlay, props, shared, panes, terminals, spaces, nextCommand, checking, window } from "herdr";
+
+// window() can be null while the app starts: ask each time, and until it answers tell by the home folder.
+const platform = () => window()?.platform ?? (/^[A-Za-z]:[\\/]/.test(home()) ? "windows" : home().startsWith("/Users/") ? "macos" : "linux");
+const PY = () => (platform() === "windows" ? "python" : "python3");
 
 const KINDS = [
   { id: "all", label: "All" },
@@ -65,15 +69,26 @@ const short = (path) => {
   return path && path.toLowerCase().startsWith(h.toLowerCase()) ? "~" + path.slice(h.length) : path ?? "";
 };
 
-// Windows does these: the default app for a file, and Explorer with the file selected.
-const openFile = (path) => exec("powershell", ["-NoProfile", "-Command", "& { param($p) Invoke-Item -LiteralPath $p }", path]);
-const reveal = (path) => exec("explorer.exe", [`/select,${path}`]);
+// The default app for a file, and the platform's file manager with it selected.
+const openFile = (path) => platform() === "windows"
+  ? exec("powershell", ["-NoProfile", "-Command", "& { param($p) Invoke-Item -LiteralPath $p }", path])
+  : platform() === "macos" ? exec("open", [path]) : exec("xdg-open", [path]);
+const reveal = (path) => platform() === "windows"
+  ? exec("explorer.exe", [`/select,${path}`])
+  : platform() === "macos" ? exec("open", ["-R", path]) : exec("xdg-open", [path.replace(/[\\/][^\\/]+$/, "")]);
 
 // The file goes on the clipboard as a copied file and is pasted into the pane the agent is in,
 // which Herdr does "as if dropped": the path lands in the prompt (Claude Code attaches an image).
 async function attach(path, pane) {
   if (!pane) return notify({ title: "No pane to attach to", body: "Click a pane with an agent, then try again.", level: "info" });
-  await exec("powershell", ["-NoProfile", "-Command", "& { param($p) Set-Clipboard -LiteralPath $p }", path]);
+  if (platform() === "windows") {
+    await exec("powershell", ["-NoProfile", "-Command", "& { param($p) Set-Clipboard -LiteralPath $p }", path]);
+  } else if (platform() === "macos") {
+    const script = "on run argv\nset the clipboard to (POSIX file (item 1 of argv))\nend run";
+    await exec("osascript", ["-e", script, path]);
+  } else {
+    return notify({ title: "Can't attach through the clipboard", body: "File clipboard attachment is not available on this platform.", level: "warning" });
+  }
   run("pane.focus", { pane });
   run("terminal.paste");
 }
@@ -146,7 +161,7 @@ export default class Results extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("python", ["-X", "utf8", SCRIPT(), folder, "80"]);
+        const r = await exec(PY(), ["-X", "utf8", SCRIPT(), folder, "80"]);
         if (folder === this.folder) {
           this.error = r.code === 0 ? null : r.stderr.trim().split("\n").at(-1);
           if (r.code === 0) this.files = JSON.parse(r.stdout).files;
@@ -232,7 +247,7 @@ export default class Results extends View {
     this.lootBusy = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("python", ["-X", "utf8", SCRIPT(), "--files", ...want.map((e) => e.path)]);
+        const r = await exec(PY(), ["-X", "utf8", SCRIPT(), "--files", ...want.map((e) => e.path)]);
         if (r.code === 0) this.loot = JSON.parse(r.stdout).files;
       } catch {}
       this.lootKey = key;
@@ -314,7 +329,7 @@ export default class Results extends View {
   bigPicture(f) {
     const key = `${f.path}|${f.mtime}`;
     if (!this.making[key]) {
-      this.making[key] = exec("python", ["-X", "utf8", SCRIPT(), "--preview", f.path])
+      this.making[key] = exec(PY(), ["-X", "utf8", SCRIPT(), "--preview", f.path])
         .then((r) => (r.code === 0 ? { pic: JSON.parse(r.stdout).image } : { gone: /FileNotFoundError/.test(r.stderr) }))
         .catch(() => ({}))
         .then((got) => {
@@ -531,7 +546,7 @@ export default class Results extends View {
           .child(SMALL(div()).truncate().text_color(t.dim).child(meta)))
         .when(this.hovered === f.path, (el) => el
           .child(small(`${tag}-at-${i}`, "Attach", "Put it in this pane's agent prompt (briefly uses the clipboard)", () => attach(f.path, this.pane)))
-          .child(small(`${tag}-fd-${i}`, "Folder", "Show in Explorer", () => reveal(f.path))));
+          .child(small(`${tag}-fd-${i}`, "Folder", platform() === "macos" ? "Show in Finder" : platform() === "windows" ? "Show in Explorer" : "Show in folder", () => reveal(f.path))));
     };
     // A heading inside the list: a pixel mark, a title, a rule to the edge and a note.
     const heading = (id, mark, title, note, tip) => h_flex()
@@ -566,7 +581,7 @@ export default class Results extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(short(this.folder)))
         .child(icon("rs-pin", this.locked ? "mods/workspace-chrome/pin-off.svg" : "mods/workspace-chrome/pin.svg",
           this.locked ? "Unpin the folder (follow the focused pane)" : "Pin this folder", this.locked, (cx) => { this.locked = !this.locked; cx.notify(); }))
-        .child(icon("rs-folder", "mods/workspace-chrome/folder.svg", "Open the folder in Explorer", false, () => this.folder && openFile(this.folder)))
+        .child(icon("rs-folder", "mods/workspace-chrome/folder.svg", platform() === "macos" ? "Open the folder in Finder" : platform() === "windows" ? "Open the folder in Explorer" : "Open the folder", false, () => this.folder && openFile(this.folder)))
         .child(this.busy
           ? svg("mods/workspace-chrome/spinner.svg").size(13).flex_none().text_color(t.dim).spin(900)
           : icon("rs-refresh", "mods/claude-sessions/refresh.svg", "Refresh", false, (cx) => this.refresh(cx, true)))

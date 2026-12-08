@@ -18,7 +18,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, run, spaces, theme, props, openOverlay, closeOverlay, notify, appHome, shared, setShared } from "herdr";
+import { exec, run, spaces, theme, props, openOverlay, closeOverlay, notify, appHome, shared, setShared, window, home } from "herdr";
 
 // The session panels' spaces (see claude-sessions/main.js): a session opens in its space.
 const SPACES = "sessions.spaces";
@@ -44,7 +44,10 @@ function codexArgv(account, home, thread, verb = "resume", model = null) {
   return argv;
 }
 
-const PY = ["-X", "utf8"];
+// window() can be null while the app starts: ask each time, and until it answers tell by the home folder.
+const platform = () => window()?.platform ?? (/^[A-Za-z]:[\\/]/.test(home()) ? "windows" : home().startsWith("/Users/") ? "macos" : "linux");
+const PY = () => (platform() === "windows" ? "python" : "python3");
+const PY_ARGS = ["-X", "utf8"];
 
 export default class SessionMenu extends View {
   init() {
@@ -111,7 +114,7 @@ export default class SessionMenu extends View {
       const { [key]: _gone, ...rest } = picks;
       setShared(ASSIGN, rest);
     }
-    const where = kind === "claude" ? "Its conversation is in the Recycle Bin." : "Codex deleted it.";
+    const where = kind === "claude" ? `Its conversation is in the ${platform() === "windows" ? "Recycle Bin" : "Trash"}.` : "Codex deleted it.";
     return { notice: { title: "Deleted", body: `${title || "(untitled)"} · ${where}`, level: "success", timeout: 8000 } };
   }
 
@@ -146,7 +149,7 @@ export default class SessionMenu extends View {
   }
 
   async python(script, args) {
-    const r = await exec("python", [...PY, `${appHome()}/mods/${script}`, ...args]);
+    const r = await exec(PY(), [...PY_ARGS, `${appHome()}/mods/${script}`, ...args]);
     if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").at(-1) || `${script} exited with ${r.code}`);
     return JSON.parse(r.stdout);
   }
