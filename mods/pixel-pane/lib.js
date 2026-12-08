@@ -26,7 +26,7 @@ export const character = (id) => BY_ID.get(id) ?? null;
 export const facePath = (c) => (c ? `mods/pixel-party/faces/${c.id}.png` : null);
 // Each character's animations live in its own color pixel font (mods/pixel-party/fonts/FrierenDot<v>-<id>.ttf).
 // The version is in the family name: Herdr keeps a loaded family in memory, so a rebuilt font needs a new name.
-export const FONT_VERSION = 7;
+export const FONT_VERSION = 8;
 export const familyOf = (c) => `FrierenDot${FONT_VERSION} ${c.name}`;
 
 // Sprite animations: one glyph per frame. Stage glyphs are 80x32 art pixels (the session header), solo glyphs 36x32

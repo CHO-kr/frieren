@@ -699,8 +699,8 @@ you hold the rights to one of them and want it removed, please open an issue.
 
 | File | Source |
 |---|---|
-| `mods/pixel-party/build/spr/*.npz`, `mods/pixel-party/fonts/FrierenDot7-<name>.ttf`, `mods/pixel-party/faces/*.png` | pixel sprites cut from pose sheets made with OpenAI image generation (through Codex; the prompts are in `build/gen_all.ps1`), then grid-snapped and animated by the build scripts |
-| `mods/pixel-party/build/spr_scene/*.npz`, `mods/pixel-party/fonts/FrierenDot7-monsters.ttf`, `-props.ttf` | monsters and camp props cut from two sheets made with OpenAI image generation (through Codex; the prompts are in `build/gen_scene.ps1`), halved and animated by `build/stage_art.py` |
+| `mods/pixel-party/build/spr/*.npz`, `mods/pixel-party/fonts/FrierenDot8-<name>.ttf`, `mods/pixel-party/faces/*.png` | pixel sprites cut from pose sheets made with OpenAI image generation (through Codex; the prompts are in `build/gen_all.ps1`), then grid-snapped and animated by the build scripts |
+| `mods/pixel-party/build/spr_scene/*.npz`, `mods/pixel-party/fonts/FrierenDot8-monsters.ttf`, `-props.ttf` | monsters and camp props cut from two sheets made with OpenAI image generation (through Codex; the prompts are in `build/gen_scene.ps1`), halved and animated by `build/stage_art.py` |
 | `backgrounds/frieren-pixel-*.png`, `mods/pixel-spaces/art/*.png`, `mods/pixel-party/scenes/*.png` | made with OpenAI image generation (through Codex), then reduced to a 64-color pixel grid; the stage strips are 512×36 cuts of the backgrounds at their art resolution |
 | `backgrounds/frieren.jpg` | composed from a Frieren portrait found on Pinterest (artist unknown) |
 | `mods/journey-party/cards/*.png`, `faces/*.png` | character images from [AniList](https://anilist.co/anime/154587) (anime 154587), resized; faces are square crops |
@@ -716,8 +716,8 @@ you hold the rights to one of them and want it removed, please open an issue.
 The magic effects, battle effects (numbers, the anvil, banner, potion, meteors, map, hourglass, fishing
 rod, training dummy and the rest), flames, steam, speech bubbles, stage backdrops and pixel icons are
 drawn by code for Frieren Pixel (`mods/pixel-party/build/anim.py`, `stage_art.py`, `backdrop.py`,
-`assets.py`; `FrierenDot7-fx.ttf`), and so are the special moves, banners and SP gauge
-(`build/special_art.py`; `FrierenDot7-special.ttf`). The magic circle, sparkle, grimoire and
+`assets.py`; `FrierenDot8-fx.ttf`), and so are the special moves, banners and SP gauge
+(`build/special_art.py`; `FrierenDot8-special.ttf`). The magic circle, sparkle, grimoire and
 quill icons were drawn for Frieren Journey. The pixel font is [Galmuri](https://github.com/quiple/galmuri)
 by Lee Minseo (quiple), under the SIL Open Font License 1.1 (`LICENSES/OFL-1.1-Galmuri.txt`). Some mods
 are modified copies of Apache-2.0 licensed code; [`NOTICE`](NOTICE) lists them, and the license text is

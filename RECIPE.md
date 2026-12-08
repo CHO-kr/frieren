@@ -529,8 +529,8 @@ Root: `background` `{image: "backgrounds/frieren-pixel-night.png", fit: "cover"}
 Herdr loads a mod's `fonts/` at start. Sizes that render on the pixel grid: Galmuri9 at 10px,
 Galmuri11 at 12px, Galmuri14 at 15px.
 
-**Sprites**: each character is one COLRv0 color font, `mods/pixel-party/fonts/FrierenDot7-<id>.ttf`,
-family `FrierenDot7 <Name>`. One glyph is one animation frame, 32 art pixels tall: stage frames are 80
+**Sprites**: each character is one COLRv0 color font, `mods/pixel-party/fonts/FrierenDot8-<id>.ttf`,
+family `FrierenDot8 <Name>`. One glyph is one animation frame, 32 art pixels tall: stage frames are 80
 wide from U+E000 (the head at x 16), card frames 36 wide from U+E400, and the battle stage's own glyphs
 from U+EC00. They are drawn with `text_size(64)`, `line_height(1)` and `.frames(list, ms)`, so one art
 pixel is 2×2 screen pixels. The animations (first stage codepoint, frames, ms per frame):
@@ -569,7 +569,7 @@ build, wait, web, search, read). The cards borrow a motion for the finer kinds (
 A card's stage sits on `backdrops/<scene>-solo.png` (72×64) and the old 160×64 stage on
 `backdrops/<scene>-stage.png` (from `backdrop.py`, in the scene's colors), at 70% opacity when idle.
 
-**Monsters, effects and props** (`FrierenDot7 Monsters`, `FrierenDot7 Fx`, `FrierenDot7 Props`, built
+**Monsters, effects and props** (`FrierenDot8 Monsters`, `FrierenDot8 Fx`, `FrierenDot8 Props`, built
 by `build/stage_art.py`): eight monsters, 60 wide (the sprite at x 14, room to lunge and be knocked
 back), each `idle` (4, a bob or a lean), `hurt` (2: a white flash, then red and knocked back), `attack`
 (4: wind-up, lunge, hold, back) and `spawn` (2, fading in): Wyvern, Blue Slime, Will-o'-Wisp, Frost
@@ -586,7 +586,7 @@ bedroll, a signpost, a backpack, a sparkling treasure and the gold ring. The cod
 monsters' shapes (top, middle, mouth) and each character's attack tip are generated into
 `mods/pixel-pane/stage.js`.
 
-**Specials** (`FrierenDot7 Special`, `build/special_art.py`, imported by `stage_art.py`; its code points
+**Specials** (`FrierenDot8 Special`, `build/special_art.py`, imported by `stage_art.py`; its code points
 are `STAGE.sp` in `stage.js`): per character a vertical magic circle (16 wide, 3 frames) and a big
 impact (48, 3) in its own colors, plus the art its move needs: Zoltraak's thick beam (16, 2, tiled),
 light spears (10, 4), fire pillars (56, 4), a whirlwind (40, 4), ice spikes (16, 3), a wave (48, 3) and

@@ -12,7 +12,7 @@ import colrfont
 
 NAMES = ['frieren', 'fern', 'stark', 'himmel', 'heiter', 'eisen', 'sein', 'ubel', 'land', 'denken', 'methode',
          'flamme', 'serie', 'kanne', 'lawine', 'wirbel']
-FONT_VERSION = 7  # bump on every rebuild: Herdr keeps a loaded family in memory, a new name makes it load the new file
+FONT_VERSION = 8  # bump on every rebuild: Herdr keeps a loaded family in memory, a new name makes it load the new file
 FAMILY = {n: f'FrierenDot{FONT_VERSION} ' + n.capitalize() for n in NAMES}
 
 # magic per character: style (bolt | slash | holy) and colors (core, glow, deep)
