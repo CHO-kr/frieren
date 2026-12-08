@@ -15,11 +15,17 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, panes, spaces, appHome, home, exec, readTextFile, run, theme, shared, setShared, props, openOverlay,
-  closeOverlay, checking } from "herdr";
+  closeOverlay, checking, window } from "herdr";
 import { ROSTER, character, facePath, agentKey, isAgentPane, alpha } from "./lib.js";
 
 const SCRIPT = () => `${appHome()}/mods/pixel-chronicle/chronicle.py`;
-const JOURNAL = () => `${home()}/AppData/Local/herdr-sessions/journal.jsonl`;
+// window() can be null while the app starts: ask each time, and until it answers tell by the home folder.
+const platform = () => window()?.platform ?? (/^[A-Za-z]:[\\/]/.test(home()) ? "windows" : home().startsWith("/Users/") ? "macos" : "linux");
+const PY = () => (platform() === "windows" ? "python" : "python3");
+const STORE = () => platform() === "windows" ? `${home()}/AppData/Local/herdr-sessions`
+  : platform() === "macos" ? `${home()}/Library/Caches/herdr-sessions`
+    : `${home()}/.local/share/herdr-sessions`;
+const JOURNAL = () => `${STORE()}/journal.jsonl`;
 const EVERY = 2000;
 const SHOWN = 400; // the journal's newest events the log window lists
 
@@ -57,7 +63,9 @@ const span = (ms) => {
 };
 const parseLines = (text) => String(text ?? "").split(/\r?\n/).filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 const isAgentLike = (a) => /claude|codex/i.test(`${a.app ?? ""} ${a.program?.key ?? ""}`);
-const openFile = (path) => exec("powershell", ["-NoProfile", "-Command", "& { param($p) Invoke-Item -LiteralPath $p }", path]);
+const openFile = (path) => platform() === "windows"
+  ? exec("powershell", ["-NoProfile", "-Command", "& { param($p) Invoke-Item -LiteralPath $p }", path])
+  : exec(platform() === "macos" ? "open" : "xdg-open", [path]);
 
 export default class PixelChronicle extends View {
   init(_props, cx) {
@@ -104,7 +112,7 @@ export default class PixelChronicle extends View {
     const input = JSON.stringify({ terms: this.termsNow() });
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("python", ["-X", "utf8", SCRIPT(), input], { timeout: 60000 });
+        const r = await exec(PY(), ["-X", "utf8", SCRIPT(), input], { timeout: 60000 });
         const d = JSON.parse(r.stdout || "null");
         if (d) this.take(d);
       } catch {}

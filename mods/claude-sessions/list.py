@@ -131,11 +131,116 @@ def cached_sessions(session_roots):
     return fresh
 
 
-def transcripts():
-    out = {}
-    for path in glob.glob(os.path.join(HOME, ".claude", "projects", "*", "*.jsonl")):
-        out[os.path.splitext(os.path.basename(path))[0]] = path
-    return out
+def configs():
+    """Every account's Claude folder: ~/.claude and each wrapper's CLAUDE_CONFIG_DIR."""
+    out = [os.path.join(HOME, ".claude")] + [folder for _, folder in wrappers("claude", "CLAUDE_CONFIG_DIR")]
+    seen, unique = set(), []
+    for c in out:
+        key = os.path.normcase(os.path.realpath(c))
+        if key not in seen:
+            seen.add(key)
+            unique.append(c)
+    return unique
+
+
+FACTS_FILE = os.path.join(STORE, "transcripts.json")
+
+
+def facts_of(path, cache, fresh):
+    """The end of a transcript, as list.ps1 reads it: when Claude last answered (asst, ms), when someone last wrote
+    to it (conv: the last prompt or answer) and the folder of its last record that names one (cwd). Records are
+    parsed, not just searched. Reads 4 MB from the end, then 32, then 128 when no answer is in there. Cached by
+    size and write time."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    stamp = f"{st.st_mtime_ns}-{st.st_size}"
+    hit = cache.get(path)
+    if isinstance(hit, dict) and hit.get("stamp") == stamp:
+        fresh[path] = hit
+        return hit
+    asst = conv = 0
+    cwd = None
+    for span in (4 << 20, 32 << 20, 128 << 20):
+        start = max(0, st.st_size - span)
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                lines = f.read().decode("utf-8", "replace").split("\n")
+        except OSError:
+            return None
+        for line in reversed(lines[1:] if start else lines):  # a cut first line is skipped
+            if '"cwd":"' not in line and '"type":"assistant"' not in line and '"type":"user"' not in line:
+                continue
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(r, dict):
+                continue
+            if not cwd and r.get("cwd"):
+                cwd = str(r["cwd"])
+            kind = r.get("type")
+            said = kind == "assistant"
+            if kind == "user" and not r.get("isMeta"):
+                c = (r.get("message") or {}).get("content") if isinstance(r.get("message"), dict) else None
+                said = not (isinstance(c, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c))
+            if said:
+                at = ms(r.get("timestamp"))
+                conv = conv or at
+                if kind == "assistant" and not asst:
+                    asst = at
+            if asst and cwd:
+                break
+        if asst or start == 0:
+            break
+    fresh[path] = {"stamp": stamp, "asst": asst, "conv": conv, "cwd": cwd}
+    return fresh[path]
+
+
+def ms(iso):
+    from datetime import datetime
+    try:
+        return int(datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp() * 1000)
+    except (TypeError, ValueError):
+        return 0
+
+
+class Transcripts:
+    """Transcripts the CLI can resume, in every account's folder. One session can have several copies (folders
+    copied between accounts); the copy to open has the latest answer, then is the biggest, then has its folder
+    still there. A session's last activity is that answer, not the file's write time."""
+
+    def __init__(self):
+        self.copies = {}
+        for c in configs():
+            for path in glob.glob(os.path.join(c, "projects", "*", "*.jsonl")):
+                self.copies.setdefault(os.path.splitext(os.path.basename(path))[0], []).append(path)
+        self.cache = read_json(FACTS_FILE, {}) or {}
+        self.fresh = {}
+
+    def find(self, sid):
+        """{path, last, cwd} of the copy to open, or None."""
+        best, best_key = None, None
+        for path in self.copies.get(sid, []):
+            f = facts_of(path, self.cache, self.fresh)
+            if not f:
+                continue
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            key = (f["asst"] or 0, size, bool(f["cwd"]) and os.path.isdir(f["cwd"]))
+            if best_key is None or key > best_key:
+                best, best_key = {"path": path, "last": f["asst"] or f["conv"], "cwd": f["cwd"]}, key
+        return best
+
+    def save(self):
+        if self.fresh != self.cache:
+            os.makedirs(STORE, exist_ok=True)
+            with open(FACTS_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.fresh, f, ensure_ascii=False)
 
 
 def running_desktop_sessions():
@@ -154,7 +259,7 @@ def running_desktop_sessions():
     return found
 
 
-def linked_sessions(items, jsonl):
+def linked_sessions(items, found):
     known = {item["cli"]: item for item in items}
     links = (read_json(os.path.join(STORE, "links.json"), {}) or {}).get("links", [])
     for link in links:
@@ -166,7 +271,8 @@ def linked_sessions(items, jsonl):
         if sid in known:
             known[sid]["link"] = pair
             continue
-        path = claude.get("path") if os.path.isfile(claude.get("path") or "") else jsonl.get(sid)
+        t = found.find(sid)
+        path = claude.get("path") if os.path.isfile(claude.get("path") or "") else (t or {}).get("path")
         if not path and claude.get("config"):
             hits = glob.glob(os.path.join(claude["config"], "projects", "*", sid + ".jsonl"))
             path = hits[0] if hits else None
@@ -175,13 +281,34 @@ def linked_sessions(items, jsonl):
         cwd = link.get("cwd")
         item = {
             "id": None, "cli": sid, "title": link.get("title"), "cwd": cwd,
-            "last": int(os.path.getmtime(path) * 1000), "created": link.get("created"),
+            "last": t["last"] if t and t["path"] == path and t["last"] else int(os.path.getmtime(path) * 1000),
+            "created": link.get("created"),
             "archived": False, "turns": None, "model": None, "effort": None, "perm": None,
             "path": path, "resumable": True, "folder": bool(cwd) and os.path.isdir(cwd),
             "desktop": False, "origin": "herdr", "link": pair,
         }
         items.append(item)
         known[sid] = item
+
+
+def derived_sessions(items):
+    """Sessions forked in Herdr tabs from the ones above, and CLI sessions made outside Herdr and reopened in a
+    tab: herdr-sessions/list.py finds them and writes derived.json. Sessions started new in Herdr stay in the Herdr
+    sessions panel."""
+    known = {item["cli"] for item in items}
+    for r in (read_json(os.path.join(STORE, "derived.json"), {}) or {}).get("derived") or []:
+        sid = str(r.get("id") or "")
+        if r.get("kind") != "claude" or not sid or sid in known or not os.path.isfile(r.get("path") or ""):
+            continue
+        cwd = r.get("cwd")
+        items.append({
+            "id": None, "cli": sid, "title": r.get("title"), "cwd": cwd, "last": r.get("last"),
+            "created": r.get("first_seen"), "archived": False, "turns": None, "model": None, "effort": None,
+            "perm": r.get("perm"), "path": r["path"], "resumable": True, "folder": bool(cwd) and os.path.isdir(cwd),
+            "desktop": False, "origin": "derived", "how": r.get("how"), "parent": r.get("parent_title"),
+            "account": r.get("account"), "terminal": r.get("terminal"), "current": bool(r.get("current")),
+        })
+        known.add(sid)
 
 
 def email(path):
@@ -213,20 +340,26 @@ def accounts():
 def main():
     session_roots = roots()
     fresh = cached_sessions(session_roots)
-    jsonl = transcripts()
+    found = Transcripts()
     desktop = running_desktop_sessions()
     items = []
     for session in fresh.values():
         if not session.get("cli"):
             continue
         item = {key: session.get(key) for key in ("id", "cli", "title", "cwd", "last", "created", "archived", "turns", "model", "effort", "perm")}
-        item["path"] = jsonl.get(session["cli"])
+        t = found.find(session["cli"])
+        item["path"] = t and t["path"]
+        # carried on in a Herdr tab after the app last saw it
+        if t and (t["last"] or 0) > (item.get("last") or 0):
+            item["last"] = t["last"]
         item["resumable"] = item["path"] is not None
         item["folder"] = bool(session.get("cwd")) and os.path.isdir(session["cwd"])
         item["desktop"] = session["cli"] in desktop
         item["origin"] = "desktop"
         items.append(item)
-    linked_sessions(items, jsonl)
+    linked_sessions(items, found)
+    derived_sessions(items)
+    found.save()
     items.sort(key=lambda item: item.get("last") or 0, reverse=True)
     result = {"roots": session_roots, "accounts": accounts(), "sessions": items}
     text = json.dumps(result, ensure_ascii=False)

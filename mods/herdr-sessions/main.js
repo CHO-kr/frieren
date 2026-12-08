@@ -11,7 +11,11 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, hc, checking, terminals, agents, panes, spaces, run, theme, notify, appHome, layout, openOverlay, shared, setShared, nextCommand } from "herdr";
+import { exec, hc, checking, terminals, agents, panes, spaces, run, theme, notify, appHome, layout, openOverlay, shared, setShared, nextCommand, window, home } from "herdr";
+
+// window() can be null while the app starts: ask each time, and until it answers tell by the home folder.
+const platform = () => window()?.platform ?? (/^[A-Za-z]:[\\/]/.test(home()) ? "windows" : home().startsWith("/Users/") ? "macos" : "linux");
+const PY = () => (platform() === "windows" ? "python" : "python3");
 
 // The session-search window (Ctrl+Shift+S) hands its pick here, to open as if clicked in this list.
 const REQUEST = "sessions.request.herdr";
@@ -279,7 +283,7 @@ export default class HerdrSessions extends View {
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("python", ["-X", "utf8", `${appHome()}/mods/herdr-sessions/list.py`], { timeout: 25000 });
+        const r = await exec(PY(), ["-X", "utf8", `${appHome()}/mods/herdr-sessions/list.py`], { timeout: 25000 });
         if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").at(-1) || `list.py exited with ${r.code}`);
         const data = JSON.parse(r.stdout);
         this.sessions = data.sessions;
@@ -305,7 +309,7 @@ export default class HerdrSessions extends View {
     this.sorting = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("python", ["-X", "utf8", `${appHome()}/mods/herdr-sessions/spaces.py`], { timeout: 180000 });
+        const r = await exec(PY(), ["-X", "utf8", `${appHome()}/mods/herdr-sessions/spaces.py`], { timeout: 180000 });
         if (r.code === 0) {
           const data = JSON.parse(r.stdout);
           const next = { spaces: data.spaces, map: data.map, ...(data.all ? { all: data.all } : {}) };
@@ -370,9 +374,10 @@ export default class HerdrSessions extends View {
 
   // Pastes stopped session `s`'s resume command into the bare shell its tab was left with. False when
   // its terminal is gone or runs something, or the shell has more than its prompt on its last line.
+  // PowerShell only (its prompt is recognisable): on macOS and Linux the session is listed to resume by hand.
   async resumeIn(s) {
     const t = s.stopped?.terminal;
-    if (!t || !/pwsh|powershell/.test(s.stopped.shell ?? "pwsh")) return false;
+    if (platform() !== "windows" || !t || !/pwsh|powershell/.test(s.stopped.shell ?? "pwsh")) return false;
     if (!terminals().some((k) => k.address === t && k.state === "live") || agents().some((a) => a.address === t)) return false;
     const a = this.action(s, this.owner(s), false, true);
     if (!a.tab?.argv) return false;

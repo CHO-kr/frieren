@@ -4,10 +4,12 @@
 # herdr.space) and the processes under them:
 #   claude.exe  -> <config>/sessions/<pid>.json names its session (claude, claude2, claude3)
 #   codex.exe   -> the thread-writer lock it holds names its thread (codex, codex2..codex5);
-#                  Windows Restart Manager says which process holds each lock. When Codex runs
+#                  Windows Restart Manager (elsewhere lsof, or /proc) says which process holds each
+#                  lock. On macOS and Linux the programs are claude and codex. When Codex runs
 #                  on its shared daemon, the daemon holds the lock instead, and the thread is
 #                  matched to the tab by folder and the title Codex gives the tab.
-# What it finds is kept in %LOCALAPPDATA%\herdr-sessions\herdr-made.json, so a session stays
+# What it finds is kept in %LOCALAPPDATA%\herdr-sessions\herdr-made.json (macOS ~/Library/Caches, Linux
+# ~/.local/share), so a session stays
 # listed after its tab is closed (copies in backup\, see load_registry). Nothing here writes to
 # Claude's or Codex's own files.
 # A tab whose terminal was lost (the PC or the core went down) gets a bare shell from the core; the
@@ -25,7 +27,6 @@
 import ctypes
 import glob
 import json
-import msvcrt
 import os
 import re
 import shutil
@@ -33,28 +34,66 @@ import sqlite3
 import subprocess
 import sys
 import time
-from ctypes import wintypes
 from datetime import datetime
+
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    import msvcrt
+    from ctypes import wintypes
+else:
+    import fcntl
 
 HOME = os.path.expanduser("~")
 BIN = os.path.join(HOME, ".local", "bin")
-STORE = os.path.join(os.environ.get("LOCALAPPDATA", HOME), "herdr-sessions")
+NO_WINDOW = 0x08000000 if WINDOWS else 0
+# The agents' program names in the process list.
+CLAUDE_EXE, CODEX_EXE = ("claude.exe", "codex.exe") if WINDOWS else ("claude", "codex")
+
+
+def data_store():
+    if os.environ.get("HERDR_SESSIONS_DIR"):
+        return os.environ["HERDR_SESSIONS_DIR"]
+    if WINDOWS:
+        return os.path.join(os.environ.get("LOCALAPPDATA", HOME), "herdr-sessions")
+    if sys.platform == "darwin":
+        return os.path.join(HOME, "Library", "Caches", "herdr-sessions")
+    return os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local", "share")), "herdr-sessions")
+
+
+STORE = data_store()
 REGISTRY = os.path.join(STORE, "herdr-made.json")
 NOW = int(time.time() * 1000)
 
 
 # ---------- accounts -------------------------------------------------------------------------
 
-def claude_accounts():
-    out = [{"name": "claude", "cmd": "claude", "main": True, "config": os.path.join(HOME, ".claude")}]
-    for path in sorted(glob.glob(os.path.join(BIN, "claude*.cmd"))):
+def wrappers(prefix, variable):
+    """The account wrappers in ~/.local/bin as (name, folder): claude2.cmd on Windows, an executable shell script
+    (claude2, claude-work) elsewhere, each setting `variable` (CLAUDE_CONFIG_DIR or CODEX_HOME)."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(BIN, prefix + ("*.cmd" if WINDOWS else "*")))):
+        if not WINDOWS and (not os.access(path, os.X_OK) or os.path.getsize(path) > 256_000):
+            continue
         try:
-            m = re.search(r"CLAUDE_CONFIG_DIR=([^\"\r\n]+)", open(path, encoding="utf-8", errors="replace").read())
+            text = open(path, encoding="utf-8", errors="replace").read()
         except OSError:
             continue
+        m = re.search(r'^\s*(?:export\s+)?' + variable + r'\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s#;&]+))', text, re.M) \
+            or re.search(variable + r"=([^\"\r\n]+)", text)
         if m:
-            name = os.path.splitext(os.path.basename(path))[0]
-            out.append({"name": name, "cmd": name, "main": False, "config": os.path.expandvars(m.group(1).replace("%USERPROFILE%", HOME))})
+            raw = next(v for v in m.groups() if v is not None).replace("%USERPROFILE%", HOME).replace("${HOME}", HOME)
+            out.append((re.sub(r"\.cmd$", "", os.path.basename(path), flags=re.I), os.path.expanduser(os.path.expandvars(raw))))
+    return out
+
+
+def has_wrapper(name):
+    return os.path.isfile(os.path.join(BIN, name + (".cmd" if WINDOWS else "")))
+
+
+def claude_accounts():
+    out = [{"name": "claude", "cmd": "claude", "main": True, "config": os.path.join(HOME, ".claude")}]
+    for name, folder in wrappers("claude", "CLAUDE_CONFIG_DIR"):
+        out.append({"name": name, "cmd": name, "main": False, "config": folder})
     return out
 
 
@@ -62,20 +101,28 @@ def codex_accounts():
     out = [{"name": "codex", "cmd": "codex", "main": True, "home": os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")}]
     others = os.path.join(HOME, ".local", "share", "codex-accounts")
     for name in sorted(os.listdir(others)) if os.path.isdir(others) else []:
-        if os.path.isfile(os.path.join(BIN, f"{name}.cmd")):
+        if has_wrapper(name):
             out.append({"name": name, "cmd": name, "main": False, "home": os.path.join(others, name)})
+    if not WINDOWS:
+        seen = {os.path.realpath(a["home"]) for a in out}
+        for name, folder in wrappers("codex", "CODEX_HOME"):
+            if os.path.realpath(folder) not in seen:
+                out.append({"name": name, "cmd": name, "main": False, "home": folder})
     return out
 
 
 # ---------- live Herdr terminals and their processes -----------------------------------------
 
 def hc_path():
-    return shutil.which("hc") or os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "herdr-core", "hc.exe")
+    found = shutil.which("hc")
+    if found or not WINDOWS:
+        return found or "hc"
+    return os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "herdr-core", "hc.exe")
 
 
 def hc_json(args):
     try:
-        r = subprocess.run([hc_path(), *args], capture_output=True, timeout=10, creationflags=0x08000000)
+        r = subprocess.run([hc_path(), *args], capture_output=True, timeout=10, creationflags=NO_WINDOW)
         return json.loads(r.stdout.decode("utf-8", "replace")) if r.returncode == 0 else None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
@@ -94,15 +141,47 @@ def herdr_terminals():
     return out
 
 
-class PROCESSENTRY32W(ctypes.Structure):
-    _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
-                ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
-                ("szExeFile", ctypes.c_wchar * 260)]
+if WINDOWS:
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", ctypes.c_wchar * 260)]
+
+
+def posix_processes():
+    """pid -> (parent pid, program name): /proc on Linux, ps elsewhere."""
+    out = {}
+    if os.path.isdir("/proc/self"):
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            try:
+                with open(f"/proc/{d}/stat", encoding="utf-8", errors="replace") as f:
+                    stat = f.read()
+                with open(f"/proc/{d}/cmdline", "rb") as f:
+                    argv0 = f.read().split(b"\0")[0].decode("utf-8", "replace")
+            except OSError:
+                continue
+            # comm is cut at 15 characters; the program's own path names it in full
+            name = os.path.basename(argv0) or stat[stat.index("(") + 1:stat.rindex(")")]
+            out[int(d)] = (int(stat[stat.rindex(")") + 2:].split()[1]), name.lower())
+        return out
+    try:
+        r = subprocess.run(["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return out
+    for line in r.stdout.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            out[int(parts[0])] = (int(parts[1]), os.path.basename(parts[2].strip()).lower())
+    return out
 
 
 def processes():
     """pid -> (parent pid, exe name), from one snapshot."""
+    if not WINDOWS:
+        return posix_processes()
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     snap = k32.CreateToolhelp32Snapshot(0x2, 0)
@@ -123,6 +202,18 @@ def processes():
 
 def started_ms(pid):
     """When a process started (ms since 1970), or None."""
+    if not WINDOWS:
+        # elapsed time, [[dd-]hh:]mm:ss, as both Linux and macOS ps give it
+        try:
+            r = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+            days, _, clock = r.stdout.strip().rpartition("-")
+            parts = [int(x) for x in clock.split(":")]
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+        while len(parts) < 3:
+            parts.insert(0, 0)
+        secs = (int(days or 0) * 24 + parts[0]) * 3600 + parts[1] * 60 + parts[2]
+        return int(time.time() * 1000) - secs * 1000
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.OpenProcess.restype = wintypes.HANDLE
     h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
@@ -154,17 +245,38 @@ def descendants(root, procs):
 
 # ---------- which process holds a file (Restart Manager) -------------------------------------
 
-class RM_UNIQUE_PROCESS(ctypes.Structure):
-    _fields_ = [("dwProcessId", wintypes.DWORD), ("ProcessStartTime", wintypes.FILETIME)]
+if WINDOWS:
+    class RM_UNIQUE_PROCESS(ctypes.Structure):
+        _fields_ = [("dwProcessId", wintypes.DWORD), ("ProcessStartTime", wintypes.FILETIME)]
+
+    class RM_PROCESS_INFO(ctypes.Structure):
+        _fields_ = [("Process", RM_UNIQUE_PROCESS), ("strAppName", ctypes.c_wchar * 256),
+                    ("strServiceShortName", ctypes.c_wchar * 64), ("ApplicationType", ctypes.c_int),
+                    ("AppStatus", wintypes.ULONG), ("TSSessionId", wintypes.DWORD), ("bRestartable", wintypes.BOOL)]
 
 
-class RM_PROCESS_INFO(ctypes.Structure):
-    _fields_ = [("Process", RM_UNIQUE_PROCESS), ("strAppName", ctypes.c_wchar * 256),
-                ("strServiceShortName", ctypes.c_wchar * 64), ("ApplicationType", ctypes.c_int),
-                ("AppStatus", wintypes.ULONG), ("TSSessionId", wintypes.DWORD), ("bRestartable", wintypes.BOOL)]
+def posix_holders(path):
+    """The pids that have `path` open: lsof, else (Linux without lsof) each process's open files in /proc."""
+    try:
+        r = subprocess.run(["lsof", "-t", "--", path], capture_output=True, text=True, timeout=10)
+        return {int(x) for x in r.stdout.split() if x.isdigit()}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    real, out = os.path.realpath(path), set()
+    for d in os.listdir("/proc") if os.path.isdir("/proc/self") else []:
+        if not d.isdigit():
+            continue
+        try:
+            if any(os.readlink(f"/proc/{d}/fd/{fd}") == real for fd in os.listdir(f"/proc/{d}/fd")):
+                out.add(int(d))
+        except OSError:
+            continue
+    return out
 
 
 def holders(path):
+    if not WINDOWS:
+        return posix_holders(path)
     rm = ctypes.WinDLL("rstrtmgr")
     h = wintypes.DWORD()
     if rm.RmStartSession(ctypes.byref(h), 0, ctypes.create_unicode_buffer(64)) != 0:
@@ -184,8 +296,12 @@ def holders(path):
 def held(lock):
     try:
         with open(lock, "r+b") as f:
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            if WINDOWS:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
         return False
     except OSError:
         return True
@@ -509,7 +625,10 @@ class RunLock:
         for _ in range(100):
             try:
                 self.f.seek(0)
-                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+                if WINDOWS:
+                    msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(self.f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return self
             except OSError:
                 time.sleep(0.1)
@@ -519,7 +638,10 @@ class RunLock:
     def __exit__(self, *_):
         try:
             self.f.seek(0)
-            msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+            if WINDOWS:
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
         except OSError:
             pass
         self.f.close()
@@ -542,7 +664,7 @@ def main():
                 under[pid] = t
             # only its shell in front, and no Claude or Codex under it
             if root and (t.get("foreground") or {}).get("pid") == root \
-                    and not any(procs.get(pid, (0, ""))[1] in ("claude.exe", "codex.exe") for pid in kids):
+                    and not any(procs.get(pid, (0, ""))[1] in (CLAUDE_EXE, CODEX_EXE) for pid in kids):
                 bare[t["address"]] = (t, started_ms(root))
 
         # One entry per session or thread, whichever account opens it; the first one owns it.
@@ -563,7 +685,7 @@ def main():
 
         # Claude: the session file its process writes
         for pid, t in under.items():
-            if procs[pid][1] != "claude.exe":
+            if procs[pid][1] != CLAUDE_EXE:
                 continue
             for a in claudes:
                 p = os.path.join(a["config"], "sessions", f"{pid}.json")
@@ -580,7 +702,7 @@ def main():
         # Codex: the thread locks its process holds (codex --no-daemon)
         tuis = {}  # terminal address -> (terminal, its codex.exe)
         for pid, t in under.items():
-            if procs[pid][1] == "codex.exe":
+            if procs[pid][1] == CODEX_EXE:
                 tuis.setdefault(t["address"], (t, pid))
         if tuis:
             claimed, by_daemon = set(), {}
@@ -591,12 +713,12 @@ def main():
                     if tid.startswith(".") or not held(lock):
                         continue
                     who = holders(lock)
-                    mine = next((pid for pid in who if pid in under and procs.get(pid, (0, ""))[1] == "codex.exe"), None)
+                    mine = next((pid for pid in who if pid in under and procs.get(pid, (0, ""))[1] == CODEX_EXE), None)
                     if mine:
                         note(f"codex:{tid}", {"kind": "codex", "account": a["name"], "id": tid,
                                               "started": started_ms(mine)}, under[mine])
                         claimed.add(under[mine]["address"])
-                    elif any(procs.get(pid, (0, ""))[1] == "codex.exe" for pid in who):
+                    elif any(procs.get(pid, (0, ""))[1] == CODEX_EXE for pid in who):
                         by_daemon.setdefault(a["name"], (a, []))[1].append(tid)
             # Codex on the shared daemon (its default lately): the daemon holds the lock, not the
             # tab's process. A thread the TUI made (codex-tui) in the tab's folder is the tab's when

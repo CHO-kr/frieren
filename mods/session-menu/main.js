@@ -114,7 +114,7 @@ export default class SessionMenu extends View {
       const { [key]: _gone, ...rest } = picks;
       setShared(ASSIGN, rest);
     }
-    const where = kind === "claude" ? "Its conversation is in the Recycle Bin." : "Codex deleted it.";
+    const where = kind === "claude" ? `Its conversation is in the ${platform() === "windows" ? "Recycle Bin" : "Trash"}.` : "Codex deleted it.";
     return { notice: { title: "Deleted", body: `${title || "(untitled)"} · ${where}`, level: "success", timeout: 8000 } };
   }
 

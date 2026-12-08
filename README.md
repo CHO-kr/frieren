@@ -599,7 +599,8 @@ These mods are trusted code that runs on your machine. Before installing, know t
   Nothing else goes out. What the party reads from agent screens stays on your machine. Claude
   sessions started with Remote Control (see above) are reachable from your Claude account, as
   Claude Code's own `--remote-control` makes them.
-- **write** caches to `%LOCALAPPDATA%\herdr-sessions` (including `herdr-made.json`, the sessions
+- **write** caches to `%LOCALAPPDATA%\herdr-sessions` (macOS `~/Library/Caches/herdr-sessions`, Linux
+  `~/.local/share/herdr-sessions`; including `herdr-made.json`, the sessions
   started in Herdr, `space-cache.json` / `space-map.json`, the space word counts and where each
   session goes, and `chronicle-state.json` / `journal.jsonl`, the journey log),
   `%LOCALAPPDATA%\herdr-claude-sessions` and `~/.config/herdr-app/.thumbs`. Nothing
@@ -624,7 +625,12 @@ Spending a Codex reset pass is permanent. It always asks for confirmation first.
 
 ## Known limits
 
-- Windows, macOS and Linux. Linux is tested on one machine (Ubuntu 26.04, Wayland).
+- Windows, macOS and Linux. Linux is tested on one machine (Ubuntu 26.04, Wayland). What main added after
+  the macOS port (the Herdr sessions panel, the journey log, Delete in the session menu, the multi-account
+  Claude list) has its macOS/Linux branches tested on Linux only.
+- On macOS and Linux a session whose tab lost its program is listed under "stopped" to resume by hand:
+  herdr-sessions pastes the resume line into the bare shell only in PowerShell. The "Since you left"
+  report needs the idle time Windows gives, so it isn't made there either.
 - `Ctrl+V` smart paste works only while one of these layouts is shown. In other layouts that binding
   does nothing: use `Ctrl+Shift+V`, or remove the `terminal` → `ctrl-v` key.
 - The Claude list needs the Claude desktop app. Without the Codex app's `state_5.sqlite`, the Codex list

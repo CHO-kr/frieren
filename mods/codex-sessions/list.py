@@ -179,7 +179,7 @@ for t in threads:
 # Herdr sessions panel; threads forked there from this list's, and other accounts' threads made
 # outside Herdr and reopened in a tab, join it.
 try:
-    with open(os.path.join(os.environ.get("LOCALAPPDATA", ""), "herdr-sessions", "derived.json"), encoding="utf-8") as f:
+    with open(os.path.join(STORE, "derived.json"), encoding="utf-8") as f:
         herdr = json.load(f)
 except (OSError, ValueError):
     herdr = {}
