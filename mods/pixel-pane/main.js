@@ -12,8 +12,8 @@
 //   { "tab": "active", "pane": { "header": { "content": { "mod": "pixel-pane" }, "height": 30 } } }
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { panes, agents, props, run, theme, home, appHome, terminals, shared, exec, checking, focused, spaces, layout, openOverlay } from "herdr";
-import { battleLine, partyFor, isAgentPane, launched, modelName, ART, alpha, mix, ACTING } from "./lib.js";
+import { panes, agents, props, run, theme, home, appHome, terminals, shared, exec, checking, focused, spaces, layout, openOverlay, readTextFile, window as herdrWindow } from "herdr";
+import { battleLine, partyFor, isAgentPane, launched, modelName, ART, alpha, mix, ACTING, ROSTER, familyOf, layered, layerFile } from "./lib.js";
 import { STAGE } from "./stage.js";
 import { plan, glyphs, isNight, hash, MAX_PARTY, STEP, SLOT_MS } from "./plan.js";
 
@@ -38,6 +38,71 @@ function find(node, id) {
   }
   return null;
 }
+// Herdr draws colour fonts in one colour on macOS and Linux, so there a sprite is a stack of one-colour texts (lib.js
+// layered), from the fonts' layer maps: loaded once by loadLayers, keyed by family. On Windows (and until they load)
+// the colour glyphs.
+// herdrWindow() can be null while the app starts: ask each time, and until it answers tell by the home folder.
+const platform = () => herdrWindow()?.platform ?? (/^[A-Za-z]:[\\/]/.test(home()) ? "windows" : home().startsWith("/Users/") ? "macos" : "linux");
+const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
+const LAYERS = new Map();
+const STACKS = new Map(); // family + frames -> layered(): the same frames come back on every render
+async function loadLayers(families) {
+  if (platform() === "windows") return false;
+  let added = false;
+  for (const family of families) {
+    if (LAYERS.has(family)) continue;
+    const map = parse(await readTextFile(`${appHome()}/mods/pixel-party/fonts/${layerFile(family)}`).catch(() => null));
+    if (map?.g && map.palette) { LAYERS.set(family, map); added = true; }
+  }
+  return added;
+}
+// The layers of one stage item, or null where its font draws in colour (or its map hasn't loaded yet).
+function stackOf(family, list, ms) {
+  const map = LAYERS.get(family);
+  if (!map) return null;
+  const key = `${family}|${ms}|${list.join("\u0001")}`;
+  let stack = STACKS.get(key);
+  if (!stack) {
+    if (STACKS.size > 600) STACKS.clear();
+    STACKS.set(key, (stack = layered(map, list)));
+  }
+  return stack;
+}
+// el: the sprite's box, with its font, size and line height; the frames show in it, switched natively.
+function drawGlyphs(el, list, ms, stack) {
+  if (!stack) return list.length > 1 ? el.frames(list, ms) : el.child(list[0] ?? "");
+  // every view shares one frame clock, so layers with the same frames and ms switch together
+  return el.children(stack.map((l, i) => {
+    const d = div().id(`l${i}`).absolute().left(0).top(0).whitespace_nowrap().text_color(l.color);
+    return l.list.length > 1 ? d.frames(l.list, ms) : d.child(l.list[0] ?? "");
+  }));
+}
+
+// One stage sprite as a retained child view (pixel-pane keeps a pool of them): its description is kept until the plan
+// changes (set_props), so the stage's other redraws (the log, focus, agents) don't rebuild the animated glyphs, and a
+// new plan's sprites render one small view at a time: on macOS a battle is thousands of one-colour layers, more than
+// one render may take. props: { it: { x, y, w, family, frames, ms, stack, text?, size?, color? } | null }.
+class StageSprite extends View {
+  init(p) { this.it = p?.it ?? null; }
+  update(p) { this.it = p?.it ?? null; }
+  render() {
+    return this.it ? drawItem(this.it, theme(), "sprite") : div();
+  }
+}
+// A stage item's box: a sprite (its layers where its font draws in one colour), or a line of text (RAGE!, a special's
+// name) in its own size and colour.
+function drawItem(it, t, id = `st-${it.key}`) {
+  let el = div().id(id).absolute().left(it.x * Z).top(it.y * Z).w(it.w * Z).h(GLYPH_H).overflow_hidden()
+    .font_family(it.family).text_size(it.text ? it.size * Z : GLYPH_H).line_height(1).whitespace_nowrap();
+  if (it.text) el = el.text_color(it.color ?? t.foreground).font_semibold();
+  return drawGlyphs(el, it.frames, it.ms, it.stack);
+}
+const spriteItem = (it) => {
+  const frames = glyphs(it);
+  return { key: it.key, x: it.x, y: it.y, w: it.w, family: it.family, frames, ms: it.ms, text: it.text, size: it.size, color: it.color,
+    stack: it.text ? null : stackOf(it.family, frames, it.ms) };
+};
+
 const makePlan = (job) => ({ base: job.base, full: job.full, at: job.at, sc: job.args ? plan(...job.args) : null });
 // What each terminal's agent really did lately (pixel-chronicle): outcomes, test runs, questions, loot, context.
 const ASK = "#ffd35a";
@@ -74,6 +139,10 @@ export default class PixelPane extends View {
     this.timed = false;
     if (checking()) return;
     if (props()?.stage) {
+      const stageFonts = ["Monsters", "Fx", "Props", "Special"].map((k) => `FrierenDot${STAGE.version} ${k}`);
+      this.pool = []; // StageSprite views, one per item of the shown plan
+      this.feeding = 0;
+      cx.spawn(async (cx) => { if (await loadLayers([...ROSTER.map(familyOf), ...stageFonts])) this.feed(cx); });
       // Planning a long battle takes a while in the app's script engine, and a render that runs too long is cut off,
       // so render only asks for a plan (this.want) and keeps drawing the last one; this makes it and redraws.
       this.timed = true;
@@ -82,6 +151,7 @@ export default class PixelPane extends View {
         if (!job) return;
         this.want = null;
         this.cache = makePlan(job);
+        this.feed(cx);
         cx.notify();
       });
       // the window's width and the clock's 20-minute slot change without anything else re-rendering us
@@ -108,6 +178,22 @@ export default class PixelPane extends View {
     return panes().find((p) => p.pane === props()?.pane);
   }
 
+  // Hands the plan's items to the sprite views, a few at a time (the macOS layers take a while to work out, and each
+  // view renders once its props arrive), so neither this task nor any render runs long. A newer plan stops an older feed.
+  feed(cx) {
+    const items = this.cache?.sc?.items ?? [];
+    while (this.pool.length < items.length) this.pool.push(cx.new(StageSprite, { it: null }));
+    const run = ++this.feeding;
+    cx.spawn(async (cx) => {
+      let start = Date.now();
+      for (let i = 0; i < this.pool.length; i++) {
+        if (run !== this.feeding) return;
+        this.pool[i].set_props({ it: i < items.length ? spriteItem(items[i]) : null });
+        if (Date.now() - start > 25) { await cx.sleep(16); start = Date.now(); }
+      }
+    });
+  }
+
   check(cx) {
     const p = this.me();
     if (!p?.terminal || !isAgentPane(p) || launched(terminals().find((k) => k.address === p.terminal)?.argv)) {
@@ -121,7 +207,7 @@ export default class PixelPane extends View {
     cx.spawn(async (cx) => {
       let found = { key, at: Date.now(), error: "lookup failed" };
       try {
-        const r = await exec("python", ["-X", "utf8", `${appHome()}/mods/pane-account/who.py`, p.terminal]);
+        const r = await exec(platform() === "windows" ? "python" : "python3", ["-X", "utf8", `${appHome()}/mods/pane-account/who.py`, p.terminal]);
         const out = JSON.parse(r.stdout || "{}");
         found = out.account ? { key, at: Date.now(), account: out.account, model: out.model ?? null } : { key, at: Date.now(), error: out.error || "lookup failed" };
       } catch (e) {
@@ -289,13 +375,7 @@ export default class PixelPane extends View {
     const rim = alpha(t.foreground, "60");
     const strip = div().id("stage-strip").relative().flex_none().w(W * Z).h(STAGE_H).overflow_hidden().border_r(2).border_color(rim)
       .child(image(`mods/pixel-party/scenes/${sceneId}.png`).absolute().left(-off * Z).top(0).w(STAGE.stripWidth * Z).h(STAGE_H))
-      .children((sc?.items ?? []).map((it) => {
-        const g = glyphs(it);
-        let el = div().id(`st-${it.key}`).absolute().left(it.x * Z).top(it.y * Z).w(it.w * Z).h(GLYPH_H).overflow_hidden()
-          .font_family(it.family).text_size(it.text ? it.size * Z : GLYPH_H).line_height(1).whitespace_nowrap();
-        if (it.text) el = el.text_color(it.color ?? t.foreground).font_semibold();
-        return g.length > 1 ? el.frames(g, it.ms) : el.child(g[0]);
-      }));
+      .map((el) => (this.pool ? el.children(this.pool) : el.children((sc?.items ?? []).map((item) => drawItem(spriteItem(item), t)))));
     // the log: what's happening, the line before, and who does what
     const title = !sc ? "No party here" : sc.mode === "battle" ? `BATTLE · vs ${sc.foe}` : sc.mode === "victory" ? "VICTORY"
       : sc.mode === "question" ? "A QUESTION FOR YOU" : `CAMP · ${night ? "night" : "day"}`;

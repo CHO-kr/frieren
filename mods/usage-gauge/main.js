@@ -11,7 +11,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, theme, appHome, home, readTextFile, shared, setShared, nextCommand, openOverlay, notify, run, layout, props, checking } from "herdr";
+import { exec, theme, appHome, home, readTextFile, shared, setShared, nextCommand, openOverlay, notify, run, layout, props, checking, window } from "herdr";
 import { roomiest, isRoomiest, pace, spanName } from "./roomiest.js";
 
 const alpha = (c, a) => `${String(c ?? "#000000").slice(0, 7)}${a}`;
@@ -35,7 +35,12 @@ function share(data) {
   if (JSON.stringify(shared("usage.accounts")) !== JSON.stringify(brief)) setShared("usage.accounts", brief);
 }
 
-const CACHE = () => `${home()}/AppData/Local/herdr-sessions/usage.json`;
+// window() can be null while the app starts: ask each time, and until it answers tell by the home folder.
+const platform = () => window()?.platform ?? (/^[A-Za-z]:[\\/]/.test(home()) ? "windows" : home().startsWith("/Users/") ? "macos" : "linux");
+const STORE = () => platform() === "windows" ? `${home()}/AppData/Local/herdr-sessions`
+  : platform() === "macos" ? `${home()}/Library/Caches/herdr-sessions`
+    : `${home()}/.local/share/herdr-sessions`;
+const CACHE = () => `${STORE()}/usage.json`;
 
 function until(ms, now) {
   const m = Math.max(0, Math.round((ms - now) / 60000));
@@ -70,9 +75,11 @@ function ago(ms, now) {
 const EVERY = 5 * 60000;
 
 // Runs a Python script with "python", else the Windows launcher "py -3" (a python.org install without "Add to PATH"
-// has only that). Without Python, Windows' Store stand-in for "python" answers 9009. Null: no Python at all.
+// has only that); on macOS and Linux with "python3". Without Python, Windows' Store stand-in for "python" answers
+// 9009. Null: no Python at all.
 async function python(args, options) {
-  for (const [command, first] of [["python", []], ["py", ["-3"]]]) {
+  const tries = platform() === "windows" ? [["python", []], ["py", ["-3"]]] : [["python3", []]];
+  for (const [command, first] of tries) {
     try {
       const r = await exec(command, [...first, ...args], options);
       if (r.code !== 9009 && !/Python was not found/i.test(r.stderr ?? "")) return r;
@@ -85,7 +92,8 @@ async function python(args, options) {
 const NO_PYTHON = [
   "Python needed",
   "The usage chips are read by a small Python script (mods/usage-gauge/usage.py).\n" +
-    "Install Python 3.10 or newer from python.org and tick \"Add python.exe to PATH\".\nThen click here.",
+    (platform() === "windows" ? "Install Python 3.10 or newer from python.org and tick \"Add python.exe to PATH\".\n"
+      : "Install Python 3.10 or newer as python3 on PATH.\n") + "Then click here.",
 ];
 const NO_LOGIN = [
   "No logins found",

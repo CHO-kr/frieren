@@ -364,8 +364,9 @@ each comes from.
 `layout.toggle`, `layout.show`, `layout.hide`, `layout.select`, `layout.resize`, `mod.open`,
 `app.settings`, `window.minimize`, `window.maximize`, `window.close`, `terminal.paste`.
 
-**Keys** (`keys.json`): `layout:frieren-journey` → `ctrl-shift-s: mod.open:session-search`,
-`ctrl-shift-r: layout.toggle:results`. `terminal` → `ctrl-v: smart-paste.paste`.
+**Keys** (`keys.json`, merged into the person's file, never replacing it): `layout:frieren-journey` →
+`ctrl-shift-s: mod.open:session-search`, `ctrl-shift-r: layout.toggle:results`. `terminal` →
+`ctrl-v: smart-paste.paste` (Windows; on macOS Herdr's `Cmd+V` already pastes files and screenshots).
 
 **Programs it expects**: Windows 10/11, Windows PowerShell 5.1, `python` (3.10+) on PATH with Pillow
 (thumbnails, clipboard images) and optionally zstandard (compressed Codex transcripts, for spaces),
@@ -384,9 +385,29 @@ at the same paths if you like.
 
 ## Watch out
 
-- **Windows only**: `msvcrt`, `ctypes.windll`, PowerShell, `.cmd` wrappers, `%LOCALAPPDATA%` paths.
-- **What it touches**: these mods run programs (`python`, `powershell`, `codex app-server`, `hc`,
-  `explorer`, `git`; `herdr-sessions` pastes a resume line into a tab left with a bare shell) and read files outside their folder (Claude and Codex homes, the desktop apps' data,
+- **Windows, macOS and Linux**: every Windows path (`msvcrt`, `ctypes.windll`, PowerShell, `.cmd` wrappers,
+  `%LOCALAPPDATA%`) has a POSIX branch: `fcntl`, `ps` or `/proc` (process tree, and an agent's
+  `CLAUDE_CONFIG_DIR` / `CODEX_HOME`), `claude-sessions/list.py` instead of `list.ps1`, shell wrappers
+  in `~/.local/bin` (`claude-<name>`, `codex<N>`, …), `~/Library/Caches/herdr-sessions` (macOS) or
+  `~/.local/share/herdr-sessions` (Linux), `codex` on PATH, the login Keychain for Claude credentials
+  (macOS), `pbpaste` / `osascript` or `wl-paste` / `xclip` for the clipboard, `open` / `xdg-open`, `sips`.
+  The JS mods pick `python` on Windows and `python3` elsewhere (`window().platform`).
+- **Sprites on macOS and Linux**: Herdr there draws colour (COLR) fonts in one colour and skips a family
+  with no `m`. `colrfont.mac_layers` gives each font an `m`, a code point per colour layer (from U+F0000),
+  an empty glyph per sprite with a 1-pixel square far below the box (Linux draws an outline-less glyph
+  from a fallback font, often a Nerd Font icon) and a `<font>.ttf.layers.json`; there pixel-party and
+  pixel-pane draw a sprite as a stack of one-colour texts from it (`lib.js` `layered`), and pixel-pane
+  keeps the stage's sprites in a retained child view (`StageSprites`) so its other redraws don't rebuild them.
+- **close-session** (macOS `Cmd+W`, `mod.open:close-session`): an invisible 1×1 popup that closes the
+  focused pane (tab with several panes), else the focused tab (space with several tabs), else opens a
+  shell tab in the space's folder and then closes the old tab, so a space never closes; then it closes
+  itself. `Cmd+Z` in a terminal is bound to `terminal.clear_selection` (a no-op that keeps a stray undo
+  from reaching the agent). Never bind a key to an empty action such as `send:`: Herdr then fails every
+  view's render until the mods reload.
+- **Keys**: merge into `keys.json`, never replace it: an edited keys file is the whole binding table, so a
+  file with only these keys drops every default shortcut (`Cmd+V`, `Cmd+C`, …).
+- **What it touches**: these mods run programs (`python`/`python3`, `powershell`, `codex app-server`, `hc`,
+  `explorer`/`open`/`xdg-open`, `git`; `herdr-sessions` pastes a resume line into a tab left with a bare shell) and read files outside their folder (Claude and Codex homes, the desktop apps' data,
   credentials). They reach the network: `usage.py` sends each Claude account's OAuth access token to
   `api.anthropic.com` (usage and profile only; never printed, stored or refreshed), and the Codex
   app-server talks to OpenAI. They write to `%LOCALAPPDATA%\herdr-sessions`,
@@ -483,8 +504,8 @@ scenes take turns as the background, one per hour, and the whole palette follows
 
 **Files**: `layouts/frieren-pixel.json` (+ `frieren-pixel.png`), `themes/frieren-pixel.json`,
 `backgrounds/frieren-pixel-<scene>.png` (7 scenes, 512×288 art shown ×5 at 2560×1440, 64 colors), and
-six mods: `pixel-chrome`, `pixel-spaces`, `pixel-party`, `pixel-tabs`, `pixel-pane`, `pixel-new-menu`. The nine tool mods
-are the same. The pixel mods also read `mods/journey-party/jobs.json`, `mods/journey-spaces/places.json`
+six mods: `pixel-chrome`, `pixel-spaces`, `pixel-party`, `pixel-tabs`, `pixel-pane`, `pixel-new-menu`. The tool mods (nine,
+plus `close-session` for macOS `Cmd+W`) are the same. The pixel mods also read `mods/journey-party/jobs.json`, `mods/journey-spaces/places.json`
 and run `mods/pane-account/who.py`, so the journey mods must be installed too.
 
 **Node tree**: like Journey's, with these changes. `root` row padding 8, gap 8. `sidebar` column 292px
@@ -508,8 +529,8 @@ Root: `background` `{image: "backgrounds/frieren-pixel-night.png", fit: "cover"}
 Herdr loads a mod's `fonts/` at start. Sizes that render on the pixel grid: Galmuri9 at 10px,
 Galmuri11 at 12px, Galmuri14 at 15px.
 
-**Sprites**: each character is one COLRv0 color font, `mods/pixel-party/fonts/FrierenDot5-<id>.ttf`,
-family `FrierenDot5 <Name>`. One glyph is one animation frame, 32 art pixels tall: stage frames are 80
+**Sprites**: each character is one COLRv0 color font, `mods/pixel-party/fonts/FrierenDot7-<id>.ttf`,
+family `FrierenDot7 <Name>`. One glyph is one animation frame, 32 art pixels tall: stage frames are 80
 wide from U+E000 (the head at x 16), card frames 36 wide from U+E400, and the battle stage's own glyphs
 from U+EC00. They are drawn with `text_size(64)`, `line_height(1)` and `.frames(list, ms)`, so one art
 pixel is 2×2 screen pixels. The animations (first stage codepoint, frames, ms per frame):
@@ -548,7 +569,7 @@ build, wait, web, search, read). The cards borrow a motion for the finer kinds (
 A card's stage sits on `backdrops/<scene>-solo.png` (72×64) and the old 160×64 stage on
 `backdrops/<scene>-stage.png` (from `backdrop.py`, in the scene's colors), at 70% opacity when idle.
 
-**Monsters, effects and props** (`FrierenDot5 Monsters`, `FrierenDot5 Fx`, `FrierenDot5 Props`, built
+**Monsters, effects and props** (`FrierenDot7 Monsters`, `FrierenDot7 Fx`, `FrierenDot7 Props`, built
 by `build/stage_art.py`): eight monsters, 60 wide (the sprite at x 14, room to lunge and be knocked
 back), each `idle` (4, a bob or a lean), `hurt` (2: a white flash, then red and knocked back), `attack`
 (4: wind-up, lunge, hold, back) and `spawn` (2, fading in): Wyvern, Blue Slime, Will-o'-Wisp, Frost
@@ -565,7 +586,7 @@ bedroll, a signpost, a backpack, a sparkling treasure and the gold ring. The cod
 monsters' shapes (top, middle, mouth) and each character's attack tip are generated into
 `mods/pixel-pane/stage.js`.
 
-**Specials** (`FrierenDot5 Special`, `build/special_art.py`, imported by `stage_art.py`; its code points
+**Specials** (`FrierenDot7 Special`, `build/special_art.py`, imported by `stage_art.py`; its code points
 are `STAGE.sp` in `stage.js`): per character a vertical magic circle (16 wide, 3 frames) and a big
 impact (48, 3) in its own colors, plus the art its move needs: Zoltraak's thick beam (16, 2, tiled),
 light spears (10, 4), fire pillars (56, 4), a whirlwind (40, 4), ice spikes (16, 3), a wave (48, 3) and
@@ -698,7 +719,7 @@ loaded family in memory, so a rebuild needs a new `FONT_VERSION` (in `anim.py` a
   the earlier of its own start and `data/journey-chrome/store.json`, so both layouts agree. Folding saves
   the width in shared `pixel.sidebar.width`, hides the three session lists (`RAIL_HIDES`) and resizes
   `sidebar` to 64px.
-- `lib.js` is the same file in `pixel-party`, `pixel-tabs` and `pixel-pane`: change all three. It
+- `lib.js` is the same file in `pixel-party`, `pixel-tabs`, `pixel-pane` and `pixel-chronicle`: change all four. It
   holds `ROSTER` (16 characters with name, role, color and attack style: `bolt`, `slash`, `holy`),
   `ANIMS`, `battleLine` and `classify`. Character picks are shared with Journey (`journey.party`).
 
